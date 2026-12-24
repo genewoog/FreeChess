@@ -1,0 +1,2596 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chess</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js (r128) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Three.js OBJLoader (r128) -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
+    <!-- Tone.js (Web Audio 원목 타격음 & 슬라이딩 효과음 합성) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans KR', sans-serif;
+            background-color: #110e0b;
+            color: #f4f4f5;
+            user-select: none;
+            -webkit-user-select: none;
+            overflow: hidden;
+        }
+
+        #canvas-container canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            outline: none;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col bg-[#110e0b] text-stone-100 overflow-hidden">
+
+    <!-- 상단 컨트롤 헤더 -->
+    <header class="w-full bg-[#1a130e]/95 border-b border-[#3a271b] px-4 py-2.5 z-30 shrink-0 shadow-lg">
+        <div class="max-w-[1680px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-lg bg-amber-700/25 border border-amber-500/40 flex items-center justify-center text-amber-300 font-bold text-xl shadow-inner">
+                    ♔
+                </div>
+                <div>
+                    <h1 class="text-sm sm:text-base font-bold tracking-tight text-amber-50 flex items-center gap-2">
+                        chess
+                    </h1>
+                    <p class="text-[11px] text-stone-400 hidden lg:block">
+                        좌클릭 드래그: 보드/서랍 간 기물 이동(보드 밖 드롭·더블클릭 시 서랍 자동 수납) · 서랍 손잡이 클릭: 여닫기 · 우클릭 드래그: 카메라 회전
+                    </p>
+                </div>
+            </div>
+
+            <!-- 제어 버튼 그룹 -->
+            <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <button id="btn-toggle-drawers" class="px-2.5 py-1.5 rounded-lg bg-amber-900/70 hover:bg-amber-800 text-amber-100 border border-amber-600/50 text-xs font-medium transition shadow cursor-pointer flex items-center gap-1">
+                    <span>🗄️</span> 양쪽 서랍 여닫기
+                </button>
+                <button id="btn-standard" class="px-2.5 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-amber-50 text-xs font-medium transition shadow cursor-pointer flex items-center gap-1">
+                    <span>♟</span> 표준 초기 배치
+                </button>
+                <button id="btn-clear" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-medium transition cursor-pointer flex items-center gap-1">
+                    <span>🧹</span> 전부 서랍에 넣기
+                </button>
+                <button id="btn-flip" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-medium transition cursor-pointer flex items-center gap-1">
+                    <span>⇅</span> 백/흑 시점 전환
+                </button>
+                <button id="btn-view-angle" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-medium transition cursor-pointer flex items-center gap-1">
+                    <span>🎥</span> 탑뷰/입체뷰
+                </button>
+                <button id="btn-undo" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-medium transition cursor-pointer disabled:opacity-40 flex items-center gap-1" disabled>
+                    <span>↩</span> 되돌리기
+                </button>
+                <input id="input-bishop-obj" type="file" accept=".obj" class="hidden" />
+                <button id="btn-load-bishop" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-200 border border-amber-700/50 text-xs font-medium transition cursor-pointer flex items-center gap-1">
+                    <span>♗</span> 비숍 .obj 불러오기
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 메인 3D 캔버스 영역 -->
+    <main class="relative flex-1 w-full h-full flex items-center justify-center overflow-hidden">
+        <div id="canvas-container" class="absolute inset-0 w-full h-full z-0"></div>
+
+        <!-- 하단 플로팅 상태 바 -->
+        <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full bg-[#1d140e]/90 border border-[#4a3222] shadow-xl flex items-center gap-3 text-[11px] text-stone-300 max-w-[94vw] truncate pointer-events-none">
+            <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0 animate-pulse"></span>
+            <span id="status-text" class="truncate">FIDE 정규 3D 원목 체스판 준비 완료 — 양옆 서랍에서 기물을 꺼내거나 판 위 기물을 빼내 보세요.</span>
+        </div>
+    </main>
+
+    <!-- 토스트 알림 -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-amber-950/95 border border-amber-500/40 text-amber-100 text-xs font-medium shadow-2xl opacity-0 pointer-events-none transition-opacity duration-200 z-50">
+        알림
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. FIDE 토너먼트 정규 규격 및 3D 원목 서랍 상수 정의
+         * ============================================================================
+         */
+        const SQUARE_SIZE = 1.0;
+        const BOARD_SPAN = SQUARE_SIZE * 8; // 8.0
+        const BORDER_WIDTH = 0.85;
+        const TOTAL_BOARD_SIZE = BOARD_SPAN + BORDER_WIDTH * 2; // 9.70
+        // 서랍 내부 최고 기물(킹 높이 1.78 * 0.76 = 1.353) + 바닥 두께(0.08) + 상단 여유(0.15) = 1.583 이상 포켓 높이 확보
+        const BOARD_THICKNESS = 2.42;
+
+        // 모든 폰(8개)이 전부 프로모션되어도 충분한 보유 수량 (색상별 총 48개)
+        const FULL_SUPPLY_COUNTS = { k: 1, q: 9, r: 10, b: 10, n: 10, p: 8 };
+        const STANDARD_BOARD_COUNTS = { k: 1, q: 1, r: 2, b: 2, n: 2, p: 8 };
+        const PIECE_SORT_ORDER = ['k', 'q', 'r', 'b', 'n', 'p'];
+        const PIECE_NAMES = { k: '킹', q: '퀸', r: '룩', b: '비숍', n: '나이트', p: '폰' };
+        const COLOR_NAMES = { w: '백(White)', b: '흑(Black)' };
+        const DRAWER_PIECE_SCALE = 0.76;
+
+        /**
+         * ============================================================================
+         * 1-B. Tone.js 기반 실시간 원목 효과음 엔진 (중첩 재생 및 서랍 슬라이딩 지원)
+         * ============================================================================
+         */
+        const SoundFX = {
+            started: false,
+            async ensureAudio() {
+                if (typeof Tone === 'undefined') return false;
+                if (!this.started || Tone.context.state !== 'running') {
+                    try {
+                        await Tone.start();
+                        this.started = true;
+                    } catch (e) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+
+            // 체스판 위 원목 기물 착수음 ("딱!" - 단단한 원목 공명 + 짧은 어택 노이즈)
+            playBoardPlace(pitchOffset = 0) {
+                this.ensureAudio().then(ok => {
+                    if (!ok) return;
+                    const now = Tone.now();
+                    const jitter = (Math.random() - 0.5) * 35 + pitchOffset;
+
+                    // 1. 단단한 원목 바디 울림
+                    const woodSynth = new Tone.MembraneSynth({
+                        pitchDecay: 0.018,
+                        octaves: 3.2,
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.001, decay: 0.085, sustain: 0, release: 0.03 }
+                    }).toDestination();
+                    woodSynth.volume.value = -7;
+                    woodSynth.triggerAttackRelease(240 + jitter, '32n', now);
+
+                    // 2. 나무 맞부딪히는 고주파 클릭 타격음
+                    const clickNoise = new Tone.NoiseSynth({
+                        noise: { type: 'white' },
+                        envelope: { attack: 0.001, decay: 0.024, sustain: 0, release: 0.01 }
+                    });
+                    const bandpass = new Tone.Filter(1450 + jitter * 2, 'bandpass').toDestination();
+                    clickNoise.connect(bandpass);
+                    clickNoise.volume.value = -11;
+                    clickNoise.triggerAttackRelease('64n', now);
+
+                    setTimeout(() => {
+                        woodSynth.dispose();
+                        clickNoise.dispose();
+                        bandpass.dispose();
+                    }, 350);
+                });
+            },
+
+            // 서랍 펠트 바닥에 기물 수납음 (부드럽고 낮은 "톡!" 소리, 다중 중첩 가능)
+            playDrawerPlace(index = 0) {
+                this.ensureAudio().then(ok => {
+                    if (!ok) return;
+                    const now = Tone.now();
+                    const pitchShift = ((index % 7) - 3) * 14 + (Math.random() - 0.5) * 20;
+
+                    const feltTap = new Tone.MembraneSynth({
+                        pitchDecay: 0.015,
+                        octaves: 2.4,
+                        oscillator: { type: 'sine' },
+                        envelope: { attack: 0.001, decay: 0.075, sustain: 0, release: 0.025 }
+                    }).toDestination();
+                    feltTap.volume.value = -10;
+                    feltTap.triggerAttackRelease(185 + pitchShift, '32n', now);
+
+                    const softClick = new Tone.NoiseSynth({
+                        noise: { type: 'pink' },
+                        envelope: { attack: 0.001, decay: 0.022, sustain: 0, release: 0.01 }
+                    });
+                    const filter = new Tone.Filter(950 + pitchShift * 2, 'bandpass').toDestination();
+                    softClick.connect(filter);
+                    softClick.volume.value = -14;
+                    softClick.triggerAttackRelease('64n', now);
+
+                    setTimeout(() => {
+                        feltTap.dispose();
+                        softClick.dispose();
+                        filter.dispose();
+                    }, 300);
+                });
+            },
+
+            // 서랍 여닫기 원목 슬라이딩 마찰음 및 끝단 걸림음 (스테레오 패닝 지원)
+            playDrawerSlide(isOpening = true, pan = 0) {
+                this.ensureAudio().then(ok => {
+                    if (!ok) return;
+                    const now = Tone.now();
+                    const panner = new Tone.Panner(Math.max(-1, Math.min(1, pan))).toDestination();
+
+                    const slideNoise = new Tone.NoiseSynth({
+                        noise: { type: 'brown' },
+                        envelope: { attack: 0.04, decay: 0.34, sustain: 0.06, release: 0.14 }
+                    });
+                    const slideFilter = new Tone.Filter({
+                        type: 'bandpass',
+                        frequency: isOpening ? 280 : 220,
+                        Q: 2.2
+                    });
+                    slideNoise.connect(slideFilter);
+                    slideFilter.connect(panner);
+                    slideNoise.volume.value = -11;
+                    slideNoise.triggerAttackRelease(0.38, now);
+
+                    // 서랍 끝단 걸림 톡 소리
+                    const stopThud = new Tone.MembraneSynth({
+                        pitchDecay: 0.02,
+                        octaves: 2.0,
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.002, decay: 0.09, sustain: 0, release: 0.03 }
+                    });
+                    stopThud.connect(panner);
+                    stopThud.volume.value = -12;
+                    stopThud.triggerAttackRelease(isOpening ? 145 : 115, '32n', now + 0.34);
+
+                    setTimeout(() => {
+                        slideNoise.dispose();
+                        slideFilter.dispose();
+                        stopThud.dispose();
+                        panner.dispose();
+                    }, 900);
+                });
+            }
+        };
+
+        // 선명한 원목 나뭇결 & 범프(입체 결) 텍스처 생성기
+        function createWoodTextureSet(baseHex, grainHex, darkVeinHex, contrast = 0.28, seed = 1) {
+            const colorCanvas = document.createElement('canvas');
+            colorCanvas.width = 512;
+            colorCanvas.height = 512;
+            const ctx = colorCanvas.getContext('2d');
+
+            const bumpCanvas = document.createElement('canvas');
+            bumpCanvas.width = 512;
+            bumpCanvas.height = 512;
+            const bCtx = bumpCanvas.getContext('2d');
+
+            ctx.fillStyle = baseHex;
+            ctx.fillRect(0, 0, 512, 512);
+
+            bCtx.fillStyle = '#808080';
+            bCtx.fillRect(0, 0, 512, 512);
+
+            // 1. 굵은 연륜/결 밴드
+            for (let y = 0; y < 512; y += 2) {
+                const wave = Math.sin(y * 0.045 + seed) * 14 + Math.cos(y * 0.018 + seed * 2) * 9;
+                const intensity = 0.5 + 0.5 * Math.sin(y * 0.11 + wave * 0.08);
+                ctx.strokeStyle = intensity > 0.65 ? darkVeinHex : grainHex;
+                ctx.globalAlpha = contrast * (0.35 + 0.65 * intensity);
+                ctx.lineWidth = 1.2 + intensity * 1.8;
+
+                bCtx.strokeStyle = intensity > 0.65 ? '#484848' : '#666666';
+                bCtx.globalAlpha = 0.35 * intensity;
+                bCtx.lineWidth = 1.2 + intensity * 1.5;
+
+                ctx.beginPath();
+                bCtx.beginPath();
+                for (let x = 0; x <= 512; x += 16) {
+                    const dy = Math.sin(x * 0.018 + y * 0.035 + seed) * 5.5 + Math.cos(x * 0.04 + seed) * 2.0;
+                    if (x === 0) {
+                        ctx.moveTo(x, y + dy);
+                        bCtx.moveTo(x, y + dy);
+                    } else {
+                        ctx.lineTo(x, y + dy);
+                        bCtx.lineTo(x, y + dy);
+                    }
+                }
+                ctx.stroke();
+                bCtx.stroke();
+            }
+
+            // 2. 미세 도관(나무 섬유결) 텍스처
+            ctx.strokeStyle = darkVeinHex;
+            bCtx.strokeStyle = '#3a3a3a';
+            for (let i = 0; i < 420; i++) {
+                const rx = ((i * 73 + seed * 31) % 512);
+                const ry = ((i * 137 + seed * 17) % 512);
+                const len = 18 + (i % 34);
+                ctx.globalAlpha = contrast * 0.45;
+                ctx.lineWidth = 0.9;
+                ctx.beginPath();
+                ctx.moveTo(rx, ry);
+                ctx.lineTo(rx + len, ry + Math.sin(ry * 0.05) * 1.5);
+                ctx.stroke();
+
+                bCtx.globalAlpha = 0.28;
+                bCtx.lineWidth = 0.9;
+                bCtx.beginPath();
+                bCtx.moveTo(rx, ry);
+                bCtx.lineTo(rx + len, ry + Math.sin(ry * 0.05) * 1.5);
+                bCtx.stroke();
+            }
+
+            const map = new THREE.CanvasTexture(colorCanvas);
+            map.wrapS = THREE.RepeatWrapping;
+            map.wrapT = THREE.RepeatWrapping;
+            map.encoding = THREE.sRGBEncoding;
+
+            const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+            bumpMap.wrapS = THREE.RepeatWrapping;
+            bumpMap.wrapT = THREE.RepeatWrapping;
+
+            return { map, bumpMap };
+        }
+
+        // 서랍 내부 초록색 부직포(Felt) 직물 텍스처 및 범프 맵 생성기
+        function createFeltTextureSet() {
+            const colorCanvas = document.createElement('canvas');
+            colorCanvas.width = 512;
+            colorCanvas.height = 512;
+            const ctx = colorCanvas.getContext('2d');
+
+            const bumpCanvas = document.createElement('canvas');
+            bumpCanvas.width = 512;
+            bumpCanvas.height = 512;
+            const bCtx = bumpCanvas.getContext('2d');
+
+            ctx.fillStyle = '#15472d';
+            ctx.fillRect(0, 0, 512, 512);
+
+            bCtx.fillStyle = '#808080';
+            bCtx.fillRect(0, 0, 512, 512);
+
+            // 1. 미세 부직포 입자(보풀 얼룩) 레이어
+            for (let i = 0; i < 18000; i++) {
+                const x = (i * 97 + ((i * 31) % 512)) % 512;
+                const y = (i * 193 + ((i * 53) % 512)) % 512;
+                const shade = i % 3;
+                ctx.fillStyle = shade === 0 ? '#1d5c3b' : shade === 1 ? '#0e331f' : '#246b46';
+                ctx.globalAlpha = 0.28;
+                ctx.fillRect(x, y, 2, 2);
+
+                bCtx.fillStyle = shade === 0 ? '#b8b8b8' : shade === 1 ? '#484848' : '#969696';
+                bCtx.globalAlpha = 0.45;
+                bCtx.fillRect(x, y, 2, 2);
+            }
+
+            // 2. 무작위 방향으로 얽힌 부직포 합성 섬유 가닥
+            for (let i = 0; i < 3200; i++) {
+                const x = (i * 131) % 512;
+                const y = (i * 257) % 512;
+                const angle = (i * 1.6180339) * Math.PI * 2;
+                const len = 4 + (i % 7);
+                const dx = Math.cos(angle) * len;
+                const dy = Math.sin(angle) * len;
+
+                ctx.strokeStyle = i % 2 === 0 ? '#2b7a51' : '#0b2919';
+                ctx.globalAlpha = 0.24;
+                ctx.lineWidth = 0.85;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + dx, y + dy);
+                ctx.stroke();
+
+                bCtx.strokeStyle = i % 2 === 0 ? '#d0d0d0' : '#383838';
+                bCtx.globalAlpha = 0.42;
+                bCtx.lineWidth = 0.9;
+                bCtx.beginPath();
+                bCtx.moveTo(x, y);
+                bCtx.lineTo(x + dx, y + dy);
+                bCtx.stroke();
+            }
+
+            const map = new THREE.CanvasTexture(colorCanvas);
+            map.wrapS = THREE.RepeatWrapping;
+            map.wrapT = THREE.RepeatWrapping;
+            map.repeat.set(3, 6);
+            map.encoding = THREE.sRGBEncoding;
+
+            const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+            bumpMap.wrapS = THREE.RepeatWrapping;
+            bumpMap.wrapT = THREE.RepeatWrapping;
+            bumpMap.repeat.set(3, 6);
+
+            return { map, bumpMap };
+        }
+
+        const boardFrameTex = createWoodTextureSet('#3d2212', '#261308', '#140903', 0.48, 1.1);
+        const drawerWoodTex = createWoodTextureSet('#4e2e19', '#311a0c', '#1b0d05', 0.44, 2.3);
+        const lightSquareTex = createWoodTextureSet('#e2be84', '#c59652', '#9e6f30', 0.44, 3.7);
+        const darkSquareTex = createWoodTextureSet('#6d3f21', '#4a2711', '#2b1407', 0.50, 5.2);
+        const whitePieceTex = createWoodTextureSet('#dfd0b0', '#c8b288', '#a98f62', 0.16, 6.8);
+        const blackPieceTex = createWoodTextureSet('#2b221d', '#1c1613', '#110d0b', 0.19, 8.4);
+        const feltGreenTex = createFeltTextureSet();
+
+        const materials = {
+            boardFrame: new THREE.MeshStandardMaterial({
+                map: boardFrameTex.map,
+                bumpMap: boardFrameTex.bumpMap,
+                bumpScale: 0.024,
+                roughness: 0.92,
+                metalness: 0.0
+            }),
+            drawerWood: new THREE.MeshStandardMaterial({
+                map: drawerWoodTex.map,
+                bumpMap: drawerWoodTex.bumpMap,
+                bumpScale: 0.02,
+                roughness: 0.94,
+                metalness: 0.0
+            }),
+            lightSquare: new THREE.MeshStandardMaterial({
+                map: lightSquareTex.map,
+                bumpMap: lightSquareTex.bumpMap,
+                bumpScale: 0.022,
+                roughness: 0.88,
+                metalness: 0.0
+            }),
+            darkSquare: new THREE.MeshStandardMaterial({
+                map: darkSquareTex.map,
+                bumpMap: darkSquareTex.bumpMap,
+                bumpScale: 0.024,
+                roughness: 0.90,
+                metalness: 0.0
+            }),
+            whitePiece: new THREE.MeshStandardMaterial({
+                map: whitePieceTex.map,
+                bumpMap: whitePieceTex.bumpMap,
+                bumpScale: 0.008,
+                roughness: 0.94,
+                metalness: 0.0
+            }),
+            blackPiece: new THREE.MeshStandardMaterial({
+                map: blackPieceTex.map,
+                bumpMap: blackPieceTex.bumpMap,
+                bumpScale: 0.009,
+                roughness: 0.94,
+                metalness: 0.0
+            }),
+            feltGreen: new THREE.MeshStandardMaterial({
+                map: feltGreenTex.map,
+                bumpMap: feltGreenTex.bumpMap,
+                bumpScale: 0.032,
+                roughness: 0.99,
+                metalness: 0.0
+            }),
+            brass: new THREE.MeshStandardMaterial({
+                color: 0xb88b3a,
+                roughness: 0.86,
+                metalness: 0.0
+            })
+        };
+
+        // 전역 3D 씬 및 상태 변수
+        let scene, camera, renderer, boardGroup;
+        let squareMeshes = Array.from({ length: 8 }, () => Array(8).fill(null));
+        let highlightMeshes = Array.from({ length: 8 }, () => Array(8).fill(null));
+        let boardState = Array.from({ length: 8 }, () => Array(8).fill(null));
+        let drawerContents = { w: Array(48).fill(null), b: Array(48).fill(null) };
+        let allPieceObjects = [];
+        let flyingAnimations = [];
+        let moveHistory = [];
+        let selectedSource = null;
+        let dragState = null;
+        let isOrbiting = false;
+        let isPanning = false;
+        let isFlipped = false;
+        let isTopView = false;
+        let lastPointerPos = { x: 0, y: 0 };
+
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
+
+        const cameraState = {
+            theta: 0,
+            phi: 0.86,
+            radius: 17.8,
+            target: new THREE.Vector3(0, -0.4, 0)
+        };
+
+        // 3D 슬라이딩 서랍(좌: 흑단 서랍, 우: 회양목 서랍) 상태 및 객체
+        // 색상별 총 48기물(킹 1 + 퀸 9 + 룩 10 + 비숍 10 + 나이트 10 + 폰 8)이 여유 있게 수납되고
+        // 닫혔을 때 중앙 격벽(두께 0.36)을 사이에 두고 좌우 서랍이 서로 충돌하지 않도록 폭·높이·닫힘 위치 정밀 계산
+        const DRAWER_WIDTH = 4.42;
+        const DRAWER_DEPTH = 8.40;
+        const DRAWER_HEIGHT = 1.48;
+        const DRAWER_Y = -1.32; // 포켓 중앙(-1.31)에 맞춰 상단 기물 머리 위 충분한 클리어런스 확보
+        const CENTER_DIVIDER_WIDTH = 0.36;
+        // 닫힘 시 서랍 안쪽 끝이 중앙 격벽 외벽(±0.18)에 정확히 맞닿도록 배치 (0.18 + 4.42/2 = 2.39)
+        const DRAWER_CLOSED_X = CENTER_DIVIDER_WIDTH / 2 + DRAWER_WIDTH / 2; // 2.39 (외곽 패널 바깥면 X = ±4.72)
+        const DRAWER_OPEN_X = 7.25;   // 보드 옆으로 부드럽게 빠져나온 열림 위치
+        let drawers = {
+            b: { group: null, currentX: -DRAWER_OPEN_X, targetX: -DRAWER_OPEN_X, isOpen: true, slots: [], handleMesh: null, bodyMesh: null },
+            w: { group: null, currentX: DRAWER_OPEN_X, targetX: DRAWER_OPEN_X, isOpen: true, slots: [], handleMesh: null, bodyMesh: null }
+        };
+
+        /**
+         * ============================================================================
+         * 4. FIDE 체스판(좌우 서랍 포켓 + 중앙 격벽 구조) 및 3D 원목 서랍 생성
+         * ============================================================================
+         */
+        function buildWoodenChessBoard() {
+            // 1. 좌우 측면이 파인(서랍 포켓이 열린) 중후한 원목 케이스 하우징 조립
+            // 서랍 내 최고 높이(킹 포함 약 1.43)가 닿지 않도록 포켓 높이 1.74, 깊이(Z) 8.64로 확장
+            const topDeckHeight = 0.44;
+            const bottomDeckHeight = 0.24;
+            const pocketHeight = BOARD_THICKNESS - topDeckHeight - bottomDeckHeight; // 1.74
+            const pocketCenterY = -(topDeckHeight + pocketHeight / 2); // -1.31
+
+            // 상단 보드 지지 프레임 (64칸 원목 판 상단 y=0.04와 높이를 일치시켜 단차 제거)
+            const topDeckMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(TOTAL_BOARD_SIZE + 0.08, topDeckHeight + 0.04, TOTAL_BOARD_SIZE + 0.08),
+                materials.boardFrame
+            );
+            topDeckMesh.position.set(0, (-topDeckHeight + 0.04) / 2, 0);
+            topDeckMesh.receiveShadow = true;
+            topDeckMesh.castShadow = true;
+            boardGroup.add(topDeckMesh);
+
+            // 앞/뒤(+Z, -Z) 측벽: 서랍 전후 너비(8.40)보다 넓은 8.64 내부 통로 확보 (측벽 두께 각 0.53)
+            const frontBackDepth = (TOTAL_BOARD_SIZE - (DRAWER_DEPTH + 0.24)) / 2; // 0.53
+            [-1, 1].forEach(zSign => {
+                const wallZ = zSign * (TOTAL_BOARD_SIZE / 2 - frontBackDepth / 2);
+                const wallMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(TOTAL_BOARD_SIZE, pocketHeight, frontBackDepth),
+                    materials.boardFrame
+                );
+                wallMesh.position.set(0, pocketCenterY, wallZ);
+                wallMesh.receiveShadow = true;
+                wallMesh.castShadow = true;
+                boardGroup.add(wallMesh);
+            });
+
+            // 체스판 중앙 내부 격벽 (좌측 서랍과 우측 서랍이 닫혔을 때 서로 부딪히지 않도록 물리적 분리)
+            const centerDividerDepth = TOTAL_BOARD_SIZE - frontBackDepth * 2; // 8.64
+            const centerDivider = new THREE.Mesh(
+                new THREE.BoxGeometry(CENTER_DIVIDER_WIDTH, pocketHeight, centerDividerDepth),
+                materials.drawerWood
+            );
+            centerDivider.position.set(0, pocketCenterY, 0);
+            centerDivider.receiveShadow = true;
+            centerDivider.castShadow = true;
+            boardGroup.add(centerDivider);
+
+            // 하단 받침 몰딩
+            const bottomDeckMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(TOTAL_BOARD_SIZE + 0.16, bottomDeckHeight, TOTAL_BOARD_SIZE + 0.16),
+                materials.boardFrame
+            );
+            bottomDeckMesh.position.set(0, -(BOARD_THICKNESS - bottomDeckHeight / 2), 0);
+            bottomDeckMesh.receiveShadow = true;
+            bottomDeckMesh.castShadow = true;
+            boardGroup.add(bottomDeckMesh);
+
+            // 2. 인레이(상감) 테두리 프레임 및 FIDE 64칸 원목 격자 생성 (상단면 y=0.04로 동일 평면 정렬)
+            const inlayBorder = new THREE.Mesh(
+                new THREE.BoxGeometry(TOTAL_BOARD_SIZE + 0.08, 0.08, TOTAL_BOARD_SIZE + 0.08),
+                materials.boardFrame
+            );
+            inlayBorder.position.set(0, 0.001, 0);
+            inlayBorder.receiveShadow = true;
+            boardGroup.add(inlayBorder);
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const isLight = (r + c) % 2 === 0;
+                    const sqGeo = new THREE.BoxGeometry(SQUARE_SIZE, 0.08, SQUARE_SIZE);
+                    const sqMat = isLight ? materials.lightSquare : materials.darkSquare;
+                    const sqMesh = new THREE.Mesh(sqGeo, sqMat);
+                    const pos = rcToWorld(r, c);
+                    sqMesh.position.set(pos.x, 0.002, pos.z);
+                    sqMesh.receiveShadow = true;
+                    sqMesh.userData = { type: 'square', r, c };
+                    boardGroup.add(sqMesh);
+                    squareMeshes[r][c] = sqMesh;
+
+                    // 선택/이동 힌트 하이라이트 링
+                    const hlGeo = new THREE.RingGeometry(0.28, 0.43, 32);
+                    const hlMat = new THREE.MeshBasicMaterial({
+                        color: 0xf59e0b,
+                        side: THREE.DoubleSide,
+                        transparent: true,
+                        opacity: 0.0
+                    });
+                    const hlMesh = new THREE.Mesh(hlGeo, hlMat);
+                    hlMesh.rotation.x = -Math.PI / 2;
+                    hlMesh.position.set(pos.x, 0.045, pos.z);
+                    boardGroup.add(hlMesh);
+                    highlightMeshes[r][c] = hlMesh;
+                }
+            }
+
+            // 3. 체스판 테두리 좌표 각인 (a~h, 1~8)
+            addBoardCoordinates();
+
+            // 4. 좌·우 3D 슬라이딩 원목 서랍 생성 (각 48슬롯: 6행 x 8열)
+            buildSideDrawer('b', -1);
+            buildSideDrawer('w', 1);
+        }
+
+        function addBoardCoordinates() {
+            const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+            const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+            const makeLabelTex = (char) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 64;
+                canvas.height = 64;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#e7c68b';
+                ctx.font = 'bold 34px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(char, 32, 34);
+                const tex = new THREE.CanvasTexture(canvas);
+                tex.needsUpdate = true;
+                return tex;
+            };
+
+            for (let i = 0; i < 8; i++) {
+                const offset = (i - 3.5) * SQUARE_SIZE;
+                // 상·하 파일 문자
+                [-1, 1].forEach(zDir => {
+                    const plane = new THREE.Mesh(
+                        new THREE.PlaneGeometry(0.42, 0.42),
+                        new THREE.MeshBasicMaterial({ map: makeLabelTex(files[i]), transparent: true, opacity: 0.82 })
+                    );
+                    plane.rotation.x = -Math.PI / 2;
+                    plane.position.set(offset, 0.044, zDir * (BOARD_SPAN / 2 + BORDER_WIDTH * 0.52));
+                    boardGroup.add(plane);
+                });
+                // 좌·우 랭크 숫자
+                [-1, 1].forEach(xDir => {
+                    const plane = new THREE.Mesh(
+                        new THREE.PlaneGeometry(0.42, 0.42),
+                        new THREE.MeshBasicMaterial({ map: makeLabelTex(ranks[i]), transparent: true, opacity: 0.82 })
+                    );
+                    plane.rotation.x = -Math.PI / 2;
+                    plane.position.set(xDir * (BOARD_SPAN / 2 + BORDER_WIDTH * 0.52), 0.044, offset);
+                    boardGroup.add(plane);
+                });
+            }
+        }
+
+        function buildSideDrawer(color, sideSign) {
+            const dObj = drawers[color];
+            const group = new THREE.Group();
+            group.position.set(dObj.currentX, DRAWER_Y, 0);
+
+            const wallThick = 0.12;
+            const floorThick = 0.08;
+
+            // 서랍 바닥판 (그린 펠트 안감 포함)
+            const bottomMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(DRAWER_WIDTH, floorThick, DRAWER_DEPTH),
+                materials.drawerWood
+            );
+            bottomMesh.position.set(0, -DRAWER_HEIGHT / 2 + floorThick / 2, 0);
+            bottomMesh.receiveShadow = true;
+            bottomMesh.castShadow = true;
+            bottomMesh.userData = { type: 'drawerBody', drawerColor: color };
+            group.add(bottomMesh);
+            dObj.bodyMesh = bottomMesh;
+
+            const feltMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(DRAWER_WIDTH - wallThick * 2, 0.015, DRAWER_DEPTH - wallThick * 2),
+                materials.feltGreen
+            );
+            feltMesh.position.set(0, -DRAWER_HEIGHT / 2 + floorThick + 0.005, 0);
+            feltMesh.receiveShadow = true;
+            feltMesh.userData = { type: 'drawerBody', drawerColor: color };
+            group.add(feltMesh);
+
+            // 앞·뒤 측벽
+            [-1, 1].forEach(zSign => {
+                const sideWall = new THREE.Mesh(
+                    new THREE.BoxGeometry(DRAWER_WIDTH, DRAWER_HEIGHT, wallThick),
+                    materials.drawerWood
+                );
+                sideWall.position.set(0, 0, zSign * (DRAWER_DEPTH / 2 - wallThick / 2));
+                sideWall.castShadow = true;
+                sideWall.receiveShadow = true;
+                sideWall.userData = { type: 'drawerBody', drawerColor: color };
+                group.add(sideWall);
+            });
+
+            // 안쪽 마감 벽
+            const innerWall = new THREE.Mesh(
+                new THREE.BoxGeometry(wallThick, DRAWER_HEIGHT, DRAWER_DEPTH),
+                materials.drawerWood
+            );
+            innerWall.position.set(-sideSign * (DRAWER_WIDTH / 2 - wallThick / 2), 0, 0);
+            innerWall.castShadow = true;
+            innerWall.receiveShadow = true;
+            group.add(innerWall);
+
+            // 바깥쪽 서랍 전면 패널 (닫혔을 때 체스판 외벽과 맞물림)
+            const facePanel = new THREE.Mesh(
+                new THREE.BoxGeometry(0.24, DRAWER_HEIGHT + 0.14, DRAWER_DEPTH + 0.16),
+                materials.boardFrame
+            );
+            facePanel.position.set(sideSign * (DRAWER_WIDTH / 2 + 0.12), 0, 0);
+            facePanel.castShadow = true;
+            facePanel.receiveShadow = true;
+            facePanel.userData = { type: 'drawerHandle', drawerColor: color };
+            group.add(facePanel);
+
+            // 황동 서랍 손잡이
+            const handleGroup = new THREE.Group();
+            const handleBar = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.055, 0.055, 1.45, 16),
+                materials.brass
+            );
+            handleBar.rotation.x = Math.PI / 2;
+            handleBar.position.set(sideSign * (DRAWER_WIDTH / 2 + 0.34), 0, 0);
+            handleBar.castShadow = true;
+            handleBar.receiveShadow = true;
+            handleBar.userData = { type: 'drawerHandle', drawerColor: color };
+            handleGroup.add(handleBar);
+
+            [-0.55, 0.55].forEach(zOff => {
+                const post = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.04, 0.04, 0.16, 12),
+                    materials.brass
+                );
+                post.rotation.z = Math.PI / 2;
+                post.position.set(sideSign * (DRAWER_WIDTH / 2 + 0.27), 0, zOff);
+                post.castShadow = true;
+                post.receiveShadow = true;
+                post.userData = { type: 'drawerHandle', drawerColor: color };
+                handleGroup.add(post);
+            });
+
+            group.add(handleGroup);
+            dObj.handleMesh = facePanel;
+
+            // 48개 슬롯 좌표 계산 (6열 x 8행: 기물 종류별로 한쪽 방향부터 깔끔하게 정렬)
+            const cols = 6;
+            const rows = 8;
+            const innerW = DRAWER_WIDTH - wallThick * 2 - 0.24;
+            const innerD = DRAWER_DEPTH - wallThick * 2 - 0.24;
+            const stepX = innerW / cols;
+            const stepZ = innerD / rows;
+            const slotFloorY = -DRAWER_HEIGHT / 2 + floorThick + 0.012;
+
+            dObj.slots = [];
+            for (let idx = 0; idx < 48; idx++) {
+                const colIdx = Math.floor(idx / rows); // 0 ~ 5
+                const rowIdx = idx % rows;             // 0 ~ 7
+                // 안쪽 벽에서 바깥쪽 패널 방향으로 순서대로 채워지도록 배치
+                const localX = -sideSign * (innerW / 2 - stepX * (colIdx + 0.5));
+                const localZ = -innerD / 2 + stepZ * (rowIdx + 0.5);
+
+                // 미세 칸막이 격자 표시선
+                const slotMarker = new THREE.Mesh(
+                    new THREE.PlaneGeometry(stepX * 0.88, stepZ * 0.88),
+                    new THREE.MeshBasicMaterial({
+                        color: 0x0b2919,
+                        transparent: true,
+                        opacity: 0.32,
+                        side: THREE.DoubleSide
+                    })
+                );
+                slotMarker.rotation.x = -Math.PI / 2;
+                slotMarker.position.set(localX, slotFloorY + 0.002, localZ);
+                slotMarker.userData = { type: 'drawerSlot', drawerColor: color, slotIndex: idx };
+                group.add(slotMarker);
+
+                dObj.slots.push({
+                    index: idx,
+                    localX,
+                    localY: slotFloorY,
+                    localZ,
+                    markerMesh: slotMarker
+                });
+            }
+
+            scene.add(group);
+            dObj.group = group;
+        }
+
+        /**
+         * ============================================================================
+         * 5. 스턴턴(Staunton) 규격 3D 원목 기물 생성기
+         * ============================================================================
+         */
+        function createStauntonPieceMesh(color, type) {
+            const mat = color === 'w' ? materials.whitePiece : materials.blackPiece;
+            const group = new THREE.Group();
+
+            const addLathe = (points, segments = 28) => {
+                const vecs = points.map(([r, y]) => new THREE.Vector2(r, y));
+                const geo = new THREE.LatheGeometry(vecs, segments);
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                group.add(mesh);
+                return mesh;
+            };
+
+            if (type === 'p') {
+                addLathe([
+                    [0.00, 0.00], [0.31, 0.00], [0.31, 0.08], [0.26, 0.13],
+                    [0.24, 0.20], [0.15, 0.34], [0.11, 0.56], [0.18, 0.61],
+                    [0.12, 0.66], [0.00, 0.66]
+                ]);
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 24, 20), mat);
+                head.position.y = 0.81;
+                head.castShadow = true;
+                head.receiveShadow = true;
+                group.add(head);
+            } else if (type === 'r') {
+                addLathe([
+                    [0.00, 0.00], [0.36, 0.00], [0.36, 0.09], [0.30, 0.15],
+                    [0.27, 0.24], [0.21, 0.72], [0.28, 0.80], [0.28, 0.96],
+                    [0.20, 0.96], [0.20, 0.88], [0.00, 0.88]
+                ]);
+                for (let i = 0; i < 6; i++) {
+                    const angle = (i / 6) * Math.PI * 2;
+                    const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.08), mat);
+                    merlon.position.set(Math.cos(angle) * 0.235, 1.01, Math.sin(angle) * 0.235);
+                    merlon.rotation.y = -angle;
+                    merlon.castShadow = true;
+                    merlon.receiveShadow = true;
+                    group.add(merlon);
+                }
+            } else if (type === 'n') {
+                // 하단 이중 둥근 받침대 (사진의 부드러운 곡선 몰딩)
+                addLathe([
+                    [0.00, 0.00], [0.36, 0.00], [0.36, 0.06], [0.33, 0.14],
+                    [0.29, 0.20], [0.32, 0.25], [0.27, 0.31], [0.23, 0.36],
+                    [0.00, 0.36]
+                ], 36);
+
+                // 조각형 말 머리·목·가슴·갈기·주둥이 조형 그룹 (로컬 +Z가 전방, +Y가 상단)
+                const horseGroup = new THREE.Group();
+
+                // 1. 우아하게 앞으로 굽은 목과 가슴 곡면 프로파일을 압출(Extrude)하여 볼륨감 있는 조각 형성
+                const profileShape = new THREE.Shape();
+                profileShape.moveTo(-0.22, 0.34);
+                // 뒤통수 -> 목 뒷선으로 부드럽게 이어지는 곡선
+                profileShape.bezierCurveTo(-0.26, 0.56, -0.25, 0.84, -0.18, 1.03);
+                // 정수리 -> 이마/눈 위 곡선
+                profileShape.bezierCurveTo(-0.08, 1.12, 0.06, 1.08, 0.14, 0.96);
+                // 콧등에서 주둥이 끝까지 길게 뻗는 곡선
+                profileShape.bezierCurveTo(0.24, 0.92, 0.33, 0.88, 0.37, 0.82);
+                // 주둥이 앞끝 & 윗입술 선
+                profileShape.bezierCurveTo(0.39, 0.77, 0.37, 0.72, 0.33, 0.70);
+                // 입 틈 홈(안쪽으로 살짝 파인 입매 표현)
+                profileShape.lineTo(0.22, 0.69);
+                profileShape.lineTo(0.20, 0.66);
+                profileShape.lineTo(0.34, 0.65);
+                // 아래턱 -> 목 앞선으로 오목하게 들어갔다가 가슴이 풍만하게 튀어나오는 S자 곡선
+                profileShape.bezierCurveTo(0.27, 0.61, 0.16, 0.62, 0.11, 0.65);
+                profileShape.bezierCurveTo(0.06, 0.57, 0.13, 0.49, 0.18, 0.43);
+                profileShape.bezierCurveTo(0.21, 0.39, 0.19, 0.35, 0.15, 0.34);
+                profileShape.closePath();
+
+                const bodyGeo = new THREE.ExtrudeGeometry(profileShape, {
+                    depth: 0.22,
+                    bevelEnabled: true,
+                    bevelSegments: 8,
+                    steps: 1,
+                    bevelSize: 0.055,
+                    bevelThickness: 0.065
+                });
+                bodyGeo.translate(0, 0, -0.11);
+
+                const bodyMesh = new THREE.Mesh(bodyGeo, mat);
+                bodyMesh.castShadow = true;
+                bodyMesh.receiveShadow = true;
+                horseGroup.add(bodyMesh);
+
+                // 2. 좌우 양쪽 눈, 눈썹 능선 및 콧구멍 조각 디테일
+                [-1, 1].forEach(side => {
+                    const zSide = side * 0.155;
+
+                    // 눈썹/눈두덩이 능선
+                    const brow = new THREE.Mesh(new THREE.SphereGeometry(0.046, 16, 12), mat);
+                    brow.scale.set(1.35, 0.62, 0.65);
+                    brow.position.set(0.09, 0.865, zSide);
+                    brow.rotation.z = 0.22;
+                    brow.castShadow = true;
+                    brow.receiveShadow = true;
+                    horseGroup.add(brow);
+
+                    // 돌출된 눈알 조형
+                    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 14, 12), mat);
+                    eye.scale.set(1.15, 0.85, 0.75);
+                    eye.position.set(0.105, 0.835, side * 0.168);
+                    eye.castShadow = true;
+                    horseGroup.add(eye);
+
+                    // 콧구멍 볼륨 조각
+                    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 12), mat);
+                    nostril.scale.set(1.2, 0.75, 0.75);
+                    nostril.position.set(0.325, 0.765, side * 0.145);
+                    nostril.castShadow = true;
+                    horseGroup.add(nostril);
+
+                    // 뾰족하게 세운 귀
+                    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.14, 12), mat);
+                    ear.scale.set(0.95, 1.0, 0.65);
+                    ear.position.set(-0.08, 1.09, side * 0.095);
+                    ear.rotation.set(side * 0.18, 0, 0.35);
+                    ear.castShadow = true;
+                    ear.receiveShadow = true;
+                    horseGroup.add(ear);
+                });
+
+                // 3. 뒤통수 정수리에서 목 뒤를 따라 내려오는 연속 갈기(Mane) 릿지
+                const maneCount = 14;
+                for (let i = 0; i < maneCount; i++) {
+                    const t = i / (maneCount - 1);
+                    const mx = -0.10 - Math.sin(t * Math.PI * 0.72) * 0.14;
+                    const my = 1.05 - t * 0.64;
+                    const mz = 0;
+
+                    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.068, 0.13), mat);
+                    ridge.position.set(mx, my, mz);
+                    ridge.rotation.z = 0.45 + t * 0.55;
+                    ridge.castShadow = true;
+                    ridge.receiveShadow = true;
+                    horseGroup.add(ridge);
+                }
+
+                // 백/흑 모두 로컬 +Z(주둥이 방향)가 체스판 앞쪽(-Z)을 향하도록 정렬
+                // (흑 기물은 기본 -Z 전방 시점을 향해 주둥이가 앞을 보도록 Y축 -90도 회전, 백 기물은 반대편에서 보므로 +90도 회전)
+                if (color === 'w') {
+                    horseGroup.rotation.y = Math.PI / 2;
+                } else {
+                    horseGroup.rotation.y = -Math.PI / 2;
+                }
+
+                group.add(horseGroup);
+            } else if (type === 'b') {
+                addLathe([
+                    [0.00, 0.00], [0.35, 0.00], [0.35, 0.09], [0.29, 0.15],
+                    [0.26, 0.24], [0.16, 0.72], [0.23, 0.78], [0.15, 0.84],
+                    [0.21, 1.02], [0.13, 1.22], [0.00, 1.28]
+                ]);
+                const finial = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 14), mat);
+                finial.position.y = 1.34;
+                finial.castShadow = true;
+                finial.receiveShadow = true;
+                group.add(finial);
+            } else if (type === 'q') {
+                // 첨부 사진 스타일 퀸: 목 아래 이중 링 + 바깥으로 부드럽게 벌어지는 물결 왕관 테두리 + 안쪽 둥근 돔 + 상단 구슬
+                addLathe([
+                    [0.00, 0.00], [0.40, 0.00], [0.40, 0.10], [0.33, 0.17],
+                    [0.29, 0.28], [0.18, 0.90], [0.25, 0.96], [0.16, 1.03],
+                    [0.24, 1.10], [0.17, 1.18], [0.31, 1.35], [0.26, 1.38],
+                    [0.18, 1.30], [0.00, 1.30]
+                ], 40);
+
+                // 부드럽게 퍼지는 물결 왕관 테두리 (바깥으로 플레어되며 둥글게 굴곡진 림 & 로브)
+                const waveRim = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.032, 16, 48), mat);
+                waveRim.rotation.x = Math.PI / 2;
+                waveRim.position.y = 1.345;
+                waveRim.castShadow = true;
+                waveRim.receiveShadow = true;
+                group.add(waveRim);
+
+                const lobeCount = 10;
+                for (let i = 0; i < lobeCount; i++) {
+                    const angle = (i / lobeCount) * Math.PI * 2;
+                    const rLobe = 0.295;
+                    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.056, 18, 14), mat);
+                    lobe.scale.set(1.15, 0.72, 0.95);
+                    lobe.position.set(
+                        Math.cos(angle) * rLobe,
+                        1.36,
+                        Math.sin(angle) * rLobe
+                    );
+                    lobe.rotation.y = -angle;
+                    lobe.castShadow = true;
+                    lobe.receiveShadow = true;
+                    group.add(lobe);
+                }
+
+                // 왕관 안쪽에서 둥글게 솟아오르는 돔
+                const innerDome = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.21, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.56),
+                    mat
+                );
+                innerDome.position.y = 1.28;
+                innerDome.castShadow = true;
+                innerDome.receiveShadow = true;
+                group.add(innerDome);
+
+                // 돔 위 짧은 목과 꼭대기 구슬
+                const topNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.055, 0.055, 16), mat);
+                topNeck.position.y = 1.485;
+                topNeck.castShadow = true;
+                topNeck.receiveShadow = true;
+                group.add(topNeck);
+
+                const topPinBall = new THREE.Mesh(new THREE.SphereGeometry(0.068, 20, 16), mat);
+                topPinBall.position.y = 1.555;
+                topPinBall.castShadow = true;
+                topPinBall.receiveShadow = true;
+                group.add(topPinBall);
+            } else if (type === 'k') {
+                addLathe([
+                    [0.00, 0.00], [0.41, 0.00], [0.41, 0.10], [0.34, 0.18],
+                    [0.30, 0.30], [0.18, 1.06], [0.27, 1.14], [0.18, 1.22],
+                    [0.27, 1.46], [0.12, 1.52], [0.00, 1.52]
+                ]);
+
+                // 중앙에서 바깥쪽으로 넓어지는 패티(Cross Pattée) 십자가 윤곽 생성
+                const crossShape = new THREE.Shape();
+                const neckW = 0.036;
+                const innerW = 0.032;
+                const outerW = 0.115;
+                const armSpan = 0.175;
+
+                // 아래쪽 기둥 시작 -> 우측 팔 -> 상단 팔 -> 좌측 팔 -> 하단 팔
+                crossShape.moveTo(-neckW, 1.50);
+                crossShape.lineTo(neckW, 1.50);
+                crossShape.lineTo(innerW, 1.635);
+                crossShape.lineTo(armSpan, 1.595);
+                crossShape.quadraticCurveTo(armSpan + 0.018, 1.67, armSpan, 1.745);
+                crossShape.lineTo(innerW, 1.705);
+                crossShape.lineTo(outerW, 1.845);
+                crossShape.quadraticCurveTo(0, 1.875, -outerW, 1.845);
+                crossShape.lineTo(-innerW, 1.705);
+                crossShape.lineTo(-armSpan, 1.745);
+                crossShape.quadraticCurveTo(-armSpan - 0.018, 1.67, -armSpan, 1.595);
+                crossShape.lineTo(-innerW, 1.635);
+                crossShape.closePath();
+
+                const crossGeo = new THREE.ExtrudeGeometry(crossShape, {
+                    depth: 0.075,
+                    bevelEnabled: true,
+                    bevelSegments: 4,
+                    steps: 1,
+                    bevelSize: 0.014,
+                    bevelThickness: 0.014
+                });
+                crossGeo.translate(0, 0, -0.0375);
+
+                const patteeCross = new THREE.Mesh(crossGeo, mat);
+                patteeCross.castShadow = true;
+                patteeCross.receiveShadow = true;
+                group.add(patteeCross);
+            }
+
+            return group;
+        }
+
+        function createEmptyBoard() {
+            return Array.from({ length: 8 }, () => Array(8).fill(null));
+        }
+
+        function initAllPiecesPool() {
+            allPieceObjects = [];
+            ['w', 'b'].forEach(color => {
+                PIECE_SORT_ORDER.forEach(type => {
+                    const count = FULL_SUPPLY_COUNTS[type];
+                    for (let i = 0; i < count; i++) {
+                        const mesh = createStauntonPieceMesh(color, type);
+                        const pObj = {
+                            id: `${color}_${type}_${i}`,
+                            color,
+                            type,
+                            mesh,
+                            inUse: false,
+                            location: null
+                        };
+                        mesh.userData.pieceObj = pObj;
+                        mesh.traverse(child => {
+                            child.userData.pieceObj = pObj;
+                        });
+                        allPieceObjects.push(pObj);
+                    }
+                });
+            });
+        }
+
+        function setupStandardPosition(saveToHistory = true, animate = false) {
+            if (saveToHistory) pushHistory();
+            flyingAnimations = [];
+            clearSelection();
+
+            if (!animate) {
+                boardState = createEmptyBoard();
+                const backRank = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
+
+                for (let c = 0; c < 8; c++) {
+                    boardState[0][c] = { color: 'b', type: backRank[c] };
+                    boardState[1][c] = { color: 'b', type: 'p' };
+                    boardState[6][c] = { color: 'w', type: 'p' };
+                    boardState[7][c] = { color: 'w', type: backRank[c] };
+                }
+
+                // 서랍에는 보드에 배치된 표준 16기물을 제외한 나머지 32기물(여분 퀸 8개 포함)을 종류별로 정렬해 수납
+                ['w', 'b'].forEach(color => {
+                    const arr = Array(48).fill(null);
+                    let idx = 0;
+                    PIECE_SORT_ORDER.forEach(type => {
+                        const onBoardCount = boardState.flat().filter(cell => cell && cell.color === color && cell.type === type).length;
+                        const remain = Math.max(0, FULL_SUPPLY_COUNTS[type] - onBoardCount);
+                        for (let i = 0; i < remain && idx < 48; i++) {
+                            arr[idx++] = { color, type };
+                        }
+                    });
+                    drawerContents[color] = arr;
+                });
+
+                syncAllPieces();
+                updateStatus('FIDE 표준 초기 배치 완료 — 보드 위 퀸 1개와 서랍 속 프로모션용 여분 퀸 8개(총 9개)가 모두 배치되었습니다.');
+                return;
+            }
+
+            // 애니메이션 배치 모드: 서랍이 닫혀 있다면 먼저 슬라이딩 효과음과 함께 열기
+            let anyDrawerWasClosed = false;
+            ['w', 'b'].forEach(col => {
+                const sign = col === 'w' ? 1 : -1;
+                if (!drawers[col].isOpen) {
+                    anyDrawerWasClosed = true;
+                    drawers[col].isOpen = true;
+                    drawers[col].targetX = sign * DRAWER_OPEN_X;
+                    SoundFX.playDrawerSlide(true, sign * 0.45);
+                }
+            });
+
+            // 1. 현재 화면에 존재하는 모든 기물(보드 위 + 양쪽 서랍)의 실제 출발 위치와 상태를 빠짐없이 수집
+            const availableSources = { w: [], b: [] };
+            const activePieceByLoc = new Map();
+
+            const getBoardKey = (r, c) => `b:${r}:${c}`;
+            const getDrawerKey = (dColor, idx) => `d:${dColor}:${idx}`;
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const cell = boardState[r][c];
+                    if (cell) {
+                        const pos = rcToWorld(r, c);
+                        const pObj = allPieceObjects.find(
+                            p => p.inUse && p.location && p.location.area === 'board' &&
+                                 p.location.r === r && p.location.c === c
+                        );
+                        availableSources[cell.color].push({
+                            color: cell.color,
+                            type: cell.type,
+                            fromArea: 'board',
+                            fromR: r,
+                            fromC: c,
+                            pObj,
+                            startPos: new THREE.Vector3(pos.x, 0.04, pos.z)
+                        });
+                        if (pObj) activePieceByLoc.set(getBoardKey(r, c), pObj);
+                    }
+                }
+            }
+            ['w', 'b'].forEach(dColor => {
+                const dObj = drawers[dColor];
+                dObj.group.updateMatrixWorld(true);
+                for (let i = 0; i < 48; i++) {
+                    const item = drawerContents[dColor][i];
+                    if (item) {
+                        const slot = dObj.slots[i];
+                        const worldPos = new THREE.Vector3(slot.localX, slot.localY, slot.localZ)
+                            .applyMatrix4(dObj.group.matrixWorld);
+                        const pObj = allPieceObjects.find(
+                            p => p.inUse && p.location && p.location.area === 'drawer' &&
+                                 p.location.drawerColor === dColor && p.location.slotIndex === i
+                        );
+                        availableSources[item.color].push({
+                            color: item.color,
+                            type: item.type,
+                            fromArea: 'drawer',
+                            dObj,
+                            slot,
+                            pObj,
+                            startPos: worldPos
+                        });
+                        if (pObj) activePieceByLoc.set(getDrawerKey(dColor, i), pObj);
+                    }
+                }
+            });
+
+            // 2. 목표 표준 배치 구성 (32칸)
+            const targetBoard = createEmptyBoard();
+            const backRank = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'];
+            for (let c = 0; c < 8; c++) {
+                targetBoard[0][c] = { color: 'b', type: backRank[c] };
+                targetBoard[1][c] = { color: 'b', type: 'p' };
+                targetBoard[6][c] = { color: 'w', type: 'p' };
+                targetBoard[7][c] = { color: 'w', type: backRank[c] };
+            }
+
+            // 3. 표준 배치에 필요한 기물 매칭 (이미 제자리에 있는 기물 -> 보드 다른 칸에 있는 기물 -> 서랍 속 기물 순으로 매칭)
+            const boardFlights = [];
+            const rowsOrder = [6, 7, 1, 0];
+            rowsOrder.forEach(r => {
+                for (let c = 0; c < 8; c++) {
+                    const target = targetBoard[r][c];
+                    if (!target) continue;
+
+                    // 우선순위 1: 이미 정확한 제자리에 있는 기물
+                    let srcIdx = availableSources[target.color].findIndex(
+                        s => s.type === target.type && s.fromArea === 'board' && s.fromR === r && s.fromC === c
+                    );
+                    // 우선순위 2: 보드 위 잘못된 칸에 놓여 있는 동일 종류 기물 (제자리로 직접 이동)
+                    if (srcIdx === -1) {
+                        srcIdx = availableSources[target.color].findIndex(
+                            s => s.type === target.type && s.fromArea === 'board'
+                        );
+                    }
+                    // 우선순위 3: 서랍 안에 보관 중인 동일 종류 기물 (서랍에서 꺼내 이동)
+                    if (srcIdx === -1) {
+                        srcIdx = availableSources[target.color].findIndex(s => s.type === target.type);
+                    }
+
+                    const src = srcIdx !== -1 ? availableSources[target.color].splice(srcIdx, 1)[0] : null;
+                    boardFlights.push({ r, c, color: target.color, type: target.type, src });
+                }
+            });
+
+            // 4. 매칭되고 남은 나머지 기물(보드 위 초과·오배치 기물 + 기존 서랍 기물)은 전부 종류별로 정렬해 각 색상 서랍 슬롯에 배정
+            const drawerFlights = [];
+            const nextDrawers = { w: Array(48).fill(null), b: Array(48).fill(null) };
+            ['w', 'b'].forEach(color => {
+                const leftover = availableSources[color];
+                leftover.sort((a, b) => PIECE_SORT_ORDER.indexOf(a.type) - PIECE_SORT_ORDER.indexOf(b.type));
+                for (let i = 0; i < leftover.length && i < 48; i++) {
+                    const src = leftover[i];
+                    nextDrawers[color][i] = { color: src.color, type: src.type };
+                    drawerFlights.push({
+                        drawerColor: color,
+                        slotIndex: i,
+                        src
+                    });
+                }
+            });
+
+            // 5. 논리적 상태 갱신 및 이동 대상 기물 식별 (이동하는 기물은 syncAllPieces에서 덮어쓰지 않도록 제외)
+            boardState = targetBoard;
+            drawerContents = nextDrawers;
+
+            const movingPieceIds = new Set();
+            drawerFlights.forEach(df => {
+                const dObj = drawers[df.drawerColor];
+                const isSameSlot = df.src && df.src.fromArea === 'drawer' && df.src.dObj === dObj && df.src.slot.index === df.slotIndex;
+                if (!isSameSlot && df.src && df.src.pObj) {
+                    movingPieceIds.add(df.src.pObj.id);
+                }
+            });
+            boardFlights.forEach(f => {
+                const isSameSpot = f.src && f.src.fromArea === 'board' && f.src.fromR === f.r && f.src.fromC === f.c;
+                if (!isSameSpot && f.src && f.src.pObj) {
+                    movingPieceIds.add(f.src.pObj.id);
+                }
+            });
+
+            // 이동하지 않고 제자리에 머무는 기물만 동기화하여 순간이동 스냅 방지
+            allPieceObjects.forEach(p => {
+                if (!movingPieceIds.has(p.id)) {
+                    p.inUse = false;
+                    p.location = null;
+                }
+            });
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const item = boardState[r][c];
+                    if (!item) continue;
+                    const matchFlight = boardFlights.find(f => f.r === r && f.c === c);
+                    const isSameSpot = matchFlight && matchFlight.src && matchFlight.src.fromArea === 'board' &&
+                                       matchFlight.src.fromR === r && matchFlight.src.fromC === c;
+                    if (isSameSpot && matchFlight.src.pObj) {
+                        const pObj = matchFlight.src.pObj;
+                        pObj.inUse = true;
+                        pObj.location = { area: 'board', r, c };
+                        if (pObj.mesh.parent !== boardGroup) boardGroup.add(pObj.mesh);
+                        const pos = rcToWorld(r, c);
+                        pObj.mesh.scale.set(1, 1, 1);
+                        pObj.mesh.position.set(pos.x, 0.04, pos.z);
+                        pObj.mesh.visible = true;
+                    }
+                }
+            }
+            ['w', 'b'].forEach(dColor => {
+                const dObj = drawers[dColor];
+                for (let idx = 0; idx < 48; idx++) {
+                    const item = drawerContents[dColor][idx];
+                    if (!item) continue;
+                    const matchFlight = drawerFlights.find(df => df.drawerColor === dColor && df.slotIndex === idx);
+                    const isSameSlot = matchFlight && matchFlight.src && matchFlight.src.fromArea === 'drawer' &&
+                                       matchFlight.src.dObj === dObj && matchFlight.src.slot.index === idx;
+                    if (isSameSlot && matchFlight.src.pObj) {
+                        const pObj = matchFlight.src.pObj;
+                        const slot = dObj.slots[idx];
+                        pObj.inUse = true;
+                        pObj.location = { area: 'drawer', drawerColor: dColor, slotIndex: idx };
+                        if (pObj.mesh.parent !== dObj.group) dObj.group.add(pObj.mesh);
+                        pObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                        pObj.mesh.position.set(slot.localX, slot.localY, slot.localZ);
+                        pObj.mesh.visible = true;
+                    }
+                }
+            });
+            allPieceObjects.forEach(p => {
+                if (!p.inUse && !movingPieceIds.has(p.id)) {
+                    p.mesh.visible = false;
+                }
+            });
+
+            const openDelayOffset = anyDrawerWasClosed ? 1.15 : 0;
+            let flightSeq = 0;
+
+            // 6-A. 보드 위에 남아있던 초과/오배치 기물을 먼저 서랍으로 수납 비행 (단 한 개도 순간이동하지 않음)
+            drawerFlights.forEach(df => {
+                const dObj = drawers[df.drawerColor];
+                const slot = dObj.slots[df.slotIndex];
+                const targetObj = df.src ? df.src.pObj : allPieceObjects.find(p => !p.inUse && p.color === df.drawerColor && p.type === df.src?.type);
+                if (!targetObj) return;
+
+                // 이미 같은 서랍의 정확한 슬롯에 있던 기물은 그대로 유지
+                if (df.src && df.src.fromArea === 'drawer' && df.src.dObj === dObj && df.src.slot.index === df.slotIndex) {
+                    return;
+                }
+
+                targetObj.inUse = true;
+                targetObj.location = { area: 'drawer', drawerColor: df.drawerColor, slotIndex: df.slotIndex };
+                targetObj.mesh.visible = true;
+
+                // 현재 서 있는 실제 위치에서 출발 (순간이동 없이 유지)
+                if (df.src && df.src.fromArea === 'drawer') {
+                    if (targetObj.mesh.parent !== df.src.dObj.group) {
+                        df.src.dObj.group.add(targetObj.mesh);
+                    }
+                    targetObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                    targetObj.mesh.position.set(df.src.slot.localX, df.src.slot.localY, df.src.slot.localZ);
+                } else {
+                    if (targetObj.mesh.parent !== scene) {
+                        scene.add(targetObj.mesh);
+                    }
+                    targetObj.mesh.scale.set(1, 1, 1);
+                    if (df.src) targetObj.mesh.position.copy(df.src.startPos);
+                }
+
+                const endWorldPos = new THREE.Vector3(slot.localX, slot.localY, slot.localZ)
+                    .applyMatrix4(dObj.group.matrixWorld);
+
+                flyingAnimations.push({
+                    mode: df.src && df.src.fromArea === 'drawer' ? 'drawerReorder' : 'toDrawer',
+                    pObj: targetObj,
+                    startPos: df.src ? df.src.startPos.clone() : targetObj.mesh.position.clone(),
+                    endPos: endWorldPos,
+                    fromDrawer: df.src && df.src.fromArea === 'drawer' ? df.src : null,
+                    dObj,
+                    slot,
+                    soundIndex: flightSeq,
+                    progress: -(openDelayOffset + flightSeq * 0.025)
+                });
+                flightSeq++;
+            });
+
+            // 6-B. 표준 배치 자리로 이동하는 기물 비행 (보드 다른 칸에서 옮겨오거나 서랍에서 꺼내옴)
+            boardFlights.forEach(f => {
+                if (f.src && f.src.fromArea === 'board' && f.src.fromR === f.r && f.src.fromC === f.c) {
+                    return; // 이미 제자리에 있던 기물은 이동 불필요
+                }
+                const targetObj = f.src ? f.src.pObj : allPieceObjects.find(p => !p.inUse && p.color === f.color && p.type === f.type);
+                if (!targetObj) return;
+
+                targetObj.inUse = true;
+                targetObj.location = { area: 'board', r: f.r, c: f.c };
+                targetObj.mesh.visible = true;
+
+                const endWorld = rcToWorld(f.r, f.c);
+                const endPos = new THREE.Vector3(endWorld.x, 0.04, endWorld.z);
+
+                const startPos = f.src
+                    ? f.src.startPos.clone()
+                    : new THREE.Vector3(drawers[f.color].slots[0].localX, drawers[f.color].slots[0].localY, drawers[f.color].slots[0].localZ)
+                        .applyMatrix4(drawers[f.color].group.matrixWorld);
+
+                // 비행 시작 전까지 원래 위치(서랍 슬롯 또는 보드 기존 칸)에 정확히 유지
+                if (f.src && f.src.fromArea === 'drawer') {
+                    if (targetObj.mesh.parent !== f.src.dObj.group) {
+                        f.src.dObj.group.add(targetObj.mesh);
+                    }
+                    targetObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                    targetObj.mesh.position.set(f.src.slot.localX, f.src.slot.localY, f.src.slot.localZ);
+                } else {
+                    if (targetObj.mesh.parent !== boardGroup) {
+                        boardGroup.add(targetObj.mesh);
+                    }
+                    targetObj.mesh.scale.set(1, 1, 1);
+                    targetObj.mesh.position.copy(startPos);
+                }
+
+                flyingAnimations.push({
+                    mode: 'toBoard',
+                    pObj: targetObj,
+                    startPos,
+                    endPos,
+                    fromDrawer: f.src && f.src.fromArea === 'drawer' ? f.src : null,
+                    soundIndex: flightSeq,
+                    progress: -(openDelayOffset + flightSeq * 0.025)
+                });
+                flightSeq++;
+            });
+
+            updateStatus('표준 초기 배치 애니메이션 진행 중 — 초과 기물은 서랍으로 수납되고 표준 기물은 제자리로 이동합니다.');
+        }
+
+        function clearBoardWithAnimation() {
+            pushHistory();
+            flyingAnimations = [];
+            clearSelection();
+
+            // 닫혀 있는 서랍이 있다면 먼저 슬라이딩 효과음과 함께 열기
+            let anyDrawerWasClosed = false;
+            ['w', 'b'].forEach(col => {
+                const sign = col === 'w' ? 1 : -1;
+                if (!drawers[col].isOpen) {
+                    anyDrawerWasClosed = true;
+                    drawers[col].isOpen = true;
+                    drawers[col].targetX = sign * DRAWER_OPEN_X;
+                    SoundFX.playDrawerSlide(true, sign * 0.45);
+                }
+            });
+
+            // 보드 위 모든 기물(시작 좌표 기록) + 서랍 안 기물(원래 서랍 및 슬롯 좌표 기록)을 모두 모아 종류별로 정렬해 각자 본래 색상 서랍에 수납
+            const gathered = { w: [], b: [] };
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const cell = boardState[r][c];
+                    if (cell) {
+                        const pos = rcToWorld(r, c);
+                        gathered[cell.color].push({
+                            color: cell.color,
+                            type: cell.type,
+                            fromArea: 'board',
+                            startPos: new THREE.Vector3(pos.x, 0.04, pos.z)
+                        });
+                        boardState[r][c] = null;
+                    }
+                }
+            }
+            ['w', 'b'].forEach(dColor => {
+                const dObj = drawers[dColor];
+                dObj.group.updateMatrixWorld(true);
+                for (let i = 0; i < 48; i++) {
+                    const item = drawerContents[dColor][i];
+                    if (item) {
+                        const slot = dObj.slots[i];
+                        const worldPos = new THREE.Vector3(slot.localX, slot.localY, slot.localZ)
+                            .applyMatrix4(dObj.group.matrixWorld);
+                        gathered[item.color].push({
+                            color: item.color,
+                            type: item.type,
+                            fromArea: 'drawer',
+                            fromDrawerColor: dColor,
+                            fromSlotIndex: i,
+                            dObj,
+                            slot,
+                            startPos: worldPos
+                        });
+                        drawerContents[dColor][i] = null;
+                    }
+                }
+            });
+
+            // 종류별(킹·퀸·룩·비숍·나이트·폰) 정렬 후 슬롯 배치 및 비행 연출 큐 등록
+            const pendingFlights = [];
+            ['w', 'b'].forEach(color => {
+                gathered[color].sort((a, b) => PIECE_SORT_ORDER.indexOf(a.type) - PIECE_SORT_ORDER.indexOf(b.type));
+                for (let i = 0; i < gathered[color].length && i < 48; i++) {
+                    const entry = gathered[color][i];
+                    drawerContents[color][i] = { color: entry.color, type: entry.type };
+                    // 이미 동일한 서랍의 동일한 슬롯에 있던 기물은 이동 불필요, 그 외 모든 기물(보드 위 기물 + 서랍 내 위치/서랍이 바뀌는 기물)은 비행 큐에 등록
+                    const isUnchangedSlot =
+                        entry.fromArea === 'drawer' &&
+                        entry.fromDrawerColor === color &&
+                        entry.fromSlotIndex === i;
+                    if (!isUnchangedSlot) {
+                        pendingFlights.push({
+                            drawerColor: color,
+                            slotIndex: i,
+                            entry
+                        });
+                    }
+                }
+            });
+
+            syncAllPieces();
+
+            // 서랍이 닫혀 있었다면 서랍이 충분히 열린 뒤 비행하도록 시작 딜레이(음수 progress) 부여
+            const openDelayOffset = anyDrawerWasClosed ? 1.15 : 0;
+
+            // 보드에서 서랍으로 날아가는 기물 및 서랍 안에서 슬롯이 이동하는 기물 모두에 순차 비행 애니메이션 적용
+            pendingFlights.forEach((f, idx) => {
+                const dObj = drawers[f.drawerColor];
+                const slot = dObj.slots[f.slotIndex];
+                const targetObj = allPieceObjects.find(
+                    p => p.inUse && p.location && p.location.area === 'drawer' &&
+                         p.location.drawerColor === f.drawerColor && p.location.slotIndex === f.slotIndex
+                );
+                if (!targetObj) return;
+
+                const isSameDrawerReorder =
+                    f.entry.fromArea === 'drawer' && f.entry.fromDrawerColor === f.drawerColor;
+
+                if (isSameDrawerReorder) {
+                    // 같은 서랍 내 슬롯 위치 변경: 원래 슬롯 위치에서 대기 시작
+                    if (targetObj.mesh.parent !== f.entry.dObj.group) {
+                        f.entry.dObj.group.add(targetObj.mesh);
+                    }
+                    targetObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                    targetObj.mesh.position.set(f.entry.slot.localX, f.entry.slot.localY, f.entry.slot.localZ);
+
+                    flyingAnimations.push({
+                        mode: 'drawerReorder',
+                        pObj: targetObj,
+                        fromDrawer: f.entry,
+                        dObj,
+                        slot,
+                        soundIndex: idx,
+                        progress: -(openDelayOffset + idx * 0.025)
+                    });
+                } else {
+                    // 보드 위 기물 또는 반대편 서랍에 있던 기물이 본래 서랍으로 날아가는 경우
+                    if (f.entry.fromArea === 'drawer') {
+                        if (targetObj.mesh.parent !== f.entry.dObj.group) {
+                            f.entry.dObj.group.add(targetObj.mesh);
+                        }
+                        targetObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                        targetObj.mesh.position.set(f.entry.slot.localX, f.entry.slot.localY, f.entry.slot.localZ);
+                    } else {
+                        if (targetObj.mesh.parent !== scene) {
+                            scene.add(targetObj.mesh);
+                        }
+                        targetObj.mesh.scale.set(1, 1, 1);
+                        targetObj.mesh.position.copy(f.entry.startPos);
+                    }
+
+                    const endWorldPos = new THREE.Vector3(slot.localX, slot.localY, slot.localZ)
+                        .applyMatrix4(dObj.group.matrixWorld);
+                    flyingAnimations.push({
+                        pObj: targetObj,
+                        startPos: f.entry.startPos.clone(),
+                        endPos: endWorldPos,
+                        dObj,
+                        slot,
+                        soundIndex: idx,
+                        progress: -(openDelayOffset + idx * 0.03)
+                    });
+                }
+            });
+
+            showToast(anyDrawerWasClosed ? '서랍을 연 뒤 모든 기물을 종류별로 수납합니다.' : '모든 기물을 종류별로 정리하여 각 서랍에 수납했습니다.');
+            updateStatus('전부 서랍에 넣기 완료 — 킹·퀸·룩·비숍·나이트·폰 순으로 분리 수납되었습니다.');
+        }
+
+        function syncAllPieces() {
+            allPieceObjects.forEach(p => {
+                p.inUse = false;
+                p.location = null;
+            });
+
+            const claimMesh = (color, type) => {
+                const found = allPieceObjects.find(p => !p.inUse && p.color === color && p.type === type);
+                if (found) found.inUse = true;
+                return found;
+            };
+
+            // 1. 체스판 위 64칸 동기화
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const item = boardState[r][c];
+                    if (!item) continue;
+                    const pObj = claimMesh(item.color, item.type);
+                    if (!pObj) continue;
+
+                    pObj.location = { area: 'board', r, c };
+                    if (pObj.mesh.parent !== boardGroup) {
+                        boardGroup.add(pObj.mesh);
+                    }
+                    const pos = rcToWorld(r, c);
+                    pObj.mesh.scale.set(1, 1, 1);
+                    pObj.mesh.position.set(pos.x, 0.04, pos.z);
+                    pObj.mesh.visible = true;
+                }
+            }
+
+            // 2. 좌·우 서랍 48슬롯 동기화
+            ['w', 'b'].forEach(dColor => {
+                const dObj = drawers[dColor];
+                for (let idx = 0; idx < 48; idx++) {
+                    const item = drawerContents[dColor][idx];
+                    if (!item) continue;
+                    const pObj = claimMesh(item.color, item.type);
+                    if (!pObj) continue;
+
+                    const slot = dObj.slots[idx];
+                    pObj.location = { area: 'drawer', drawerColor: dColor, slotIndex: idx };
+                    if (pObj.mesh.parent !== dObj.group) {
+                        dObj.group.add(pObj.mesh);
+                    }
+                    pObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                    pObj.mesh.position.set(slot.localX, slot.localY, slot.localZ);
+                    pObj.mesh.visible = true;
+                }
+            });
+
+            // 미사용 풀 기물 숨김
+            allPieceObjects.forEach(p => {
+                if (!p.inUse) {
+                    p.mesh.visible = false;
+                }
+            });
+        }
+
+        function findFirstEmptyDrawerSlot(drawerColor) {
+            const arr = drawerContents[drawerColor];
+            for (let i = 0; i < 48; i++) {
+                if (!arr[i]) return i;
+            }
+            return -1;
+        }
+
+        function triggerStoreToDrawerAnimation(pieceData, startWorldPos, targetDrawerColor) {
+            const slotIdx = findFirstEmptyDrawerSlot(targetDrawerColor);
+            if (slotIdx === -1) {
+                syncAllPieces();
+                return;
+            }
+            drawerContents[targetDrawerColor][slotIdx] = { color: pieceData.color, type: pieceData.type };
+
+            // 현재 포물선 비행 중인 기물 메시들은 재할당 대상에서 제외(기물 복사 방지)
+            const activeFlyingIds = new Set(flyingAnimations.map(anim => anim.pObj.id));
+            const targetObj = allPieceObjects.find(
+                p => !p.inUse && !activeFlyingIds.has(p.id) && p.color === pieceData.color && p.type === pieceData.type
+            );
+
+            // 해당 서랍이 닫혀 있었다면 먼저 열고, 기물이 들어간 뒤 다시 닫히도록 플래그 설정
+            const dObj = drawers[targetDrawerColor];
+            const sign = targetDrawerColor === 'w' ? 1 : -1;
+            let wasClosed = false;
+            if (!dObj.isOpen) {
+                wasClosed = true;
+                dObj.isOpen = true;
+                dObj.targetX = sign * DRAWER_OPEN_X;
+                SoundFX.playDrawerSlide(true, sign * 0.45);
+            }
+
+            // 방금 수납된 슬롯의 기물 메시를 찾아 부드러운 포물선 비행 연출
+            const slot = dObj.slots[slotIdx];
+
+            if (targetObj) {
+                targetObj.inUse = true;
+                targetObj.location = { area: 'drawer', drawerColor: targetDrawerColor, slotIndex: slotIdx };
+                targetObj.mesh.visible = true;
+
+                // 비행 시작 전에는 원래 잡힌 자리에서 대기
+                if (targetObj.mesh.parent !== scene) {
+                    scene.add(targetObj.mesh);
+                }
+                targetObj.mesh.scale.set(1, 1, 1);
+                targetObj.mesh.position.copy(startWorldPos);
+
+                const endWorldPos = new THREE.Vector3(slot.localX, slot.localY, slot.localZ).applyMatrix4(dObj.group.matrixWorld);
+                flyingAnimations.push({
+                    pObj: targetObj,
+                    startPos: startWorldPos.clone(),
+                    endPos: endWorldPos,
+                    dObj,
+                    slot,
+                    soundIndex: slotIdx,
+                    progress: wasClosed ? -1.1 : 0,
+                    autoCloseAfter: wasClosed,
+                    drawerColor: targetDrawerColor
+                });
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 7. 선택 하이라이트, 히스토리(Undo) 및 카메라 제어
+         * ============================================================================
+         */
+        function pushHistory() {
+            const snap = {
+                board: boardState.map(row => row.map(cell => cell ? { ...cell } : null)),
+                drawers: {
+                    w: drawerContents.w.map(item => item ? { ...item } : null),
+                    b: drawerContents.b.map(item => item ? { ...item } : null)
+                }
+            };
+            moveHistory.push(snap);
+            if (moveHistory.length > 60) moveHistory.shift();
+            document.getElementById('btn-undo').disabled = moveHistory.length === 0;
+        }
+
+        function undoLastAction() {
+            if (moveHistory.length === 0) return;
+            const prev = moveHistory.pop();
+            boardState = prev.board;
+            drawerContents = prev.drawers;
+            clearSelection();
+            syncAllPieces();
+            document.getElementById('btn-undo').disabled = moveHistory.length === 0;
+            showToast('이전 배치를 되돌렸습니다.');
+        }
+
+        function clearSelection() {
+            selectedSource = null;
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    highlightMeshes[r][c].material.opacity = 0;
+                }
+            }
+            ['w', 'b'].forEach(col => {
+                drawers[col].slots.forEach(s => {
+                    s.markerMesh.material.color.setHex(0x0b2919);
+                    s.markerMesh.material.opacity = 0.32;
+                });
+            });
+        }
+
+        function highlightSelection(loc) {
+            clearSelection();
+            selectedSource = loc;
+            if (loc.area === 'board') {
+                highlightMeshes[loc.r][loc.c].material.color.setHex(0xf59e0b);
+                highlightMeshes[loc.r][loc.c].material.opacity = 0.85;
+            } else if (loc.area === 'drawer') {
+                const slot = drawers[loc.drawerColor].slots[loc.slotIndex];
+                if (slot) {
+                    slot.markerMesh.material.color.setHex(0xf59e0b);
+                    slot.markerMesh.material.opacity = 0.75;
+                }
+            }
+        }
+
+        function updateCameraPosition() {
+            if (!camera) return;
+            const x = cameraState.target.x + cameraState.radius * Math.sin(cameraState.phi) * Math.sin(cameraState.theta);
+            const y = cameraState.target.y + cameraState.radius * Math.cos(cameraState.phi);
+            const z = cameraState.target.z + cameraState.radius * Math.sin(cameraState.phi) * Math.cos(cameraState.theta);
+            camera.position.set(x, y, z);
+            camera.lookAt(cameraState.target);
+        }
+
+        function rcToWorld(r, c) {
+            return {
+                x: (c - 3.5) * SQUARE_SIZE,
+                z: (r - 3.5) * SQUARE_SIZE
+            };
+        }
+
+        function getPointerNDC(clientX, clientY) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+            pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+        }
+
+        function pickPieceAtPointer() {
+            raycaster.setFromCamera(pointer, camera);
+            const visibleMeshes = allPieceObjects.filter(p => {
+                if (!p.inUse || !p.mesh.visible || !p.location) return false;
+                // 닫혀 있는 서랍 내부의 기물은 체스판 뒤에서 잘못 피킹되지 않도록 제외
+                if (p.location.area === 'drawer') {
+                    const dObj = drawers[p.location.drawerColor];
+                    if (!dObj || !dObj.isOpen) return false;
+                }
+                return true;
+            }).map(p => p.mesh);
+            const hits = raycaster.intersectObjects(visibleMeshes, true);
+            if (hits.length > 0) {
+                let obj = hits[0].object;
+                while (obj && !obj.userData.pieceObj) obj = obj.parent;
+                return obj ? obj.userData.pieceObj : null;
+            }
+            return null;
+        }
+
+        function pickDropTargetAtPointer() {
+            raycaster.setFromCamera(pointer, camera);
+
+            // 1. 체스판 64칸 우선 검사
+            const flatSquares = squareMeshes.flat();
+            const sqHits = raycaster.intersectObjects(flatSquares, false);
+            if (sqHits.length > 0) {
+                const { r, c } = sqHits[0].object.userData;
+                return { area: 'board', r, c };
+            }
+
+            // 2. 열려 있는 서랍 슬롯 검사
+            const openSlotMeshes = [];
+            ['w', 'b'].forEach(col => {
+                if (drawers[col].isOpen) {
+                    drawers[col].slots.forEach(s => openSlotMeshes.push(s.markerMesh));
+                }
+            });
+            if (openSlotMeshes.length > 0) {
+                const slotHits = raycaster.intersectObjects(openSlotMeshes, false);
+                if (slotHits.length > 0) {
+                    const { drawerColor, slotIndex } = slotHits[0].object.userData;
+                    return { area: 'drawer', drawerColor, slotIndex };
+                }
+            }
+
+            return null;
+        }
+
+        function executeMove(fromLoc, toLoc, animateMove = true) {
+            if (!fromLoc || !toLoc) return false;
+
+            let movingPiece = null;
+            if (fromLoc.area === 'board') {
+                movingPiece = boardState[fromLoc.r][fromLoc.c];
+            } else if (fromLoc.area === 'drawer') {
+                movingPiece = drawerContents[fromLoc.drawerColor][fromLoc.slotIndex];
+            }
+            if (!movingPiece) return false;
+
+            // 동일 위치 제자리 드롭 무시
+            if (fromLoc.area === 'board' && toLoc.area === 'board' && fromLoc.r === toLoc.r && fromLoc.c === toLoc.c) {
+                return false;
+            }
+            if (fromLoc.area === 'drawer' && toLoc.area === 'drawer' &&
+                fromLoc.drawerColor === toLoc.drawerColor && fromLoc.slotIndex === toLoc.slotIndex) {
+                return false;
+            }
+
+            pushHistory();
+
+            // 출발 위치의 실제 기물 메시와 월드 좌표 기록 (클릭 이동 시 부드러운 포물선 비행용)
+            let movingObj = null;
+            let startWorldPos = null;
+            let fromDrawerInfo = null;
+
+            if (fromLoc.area === 'board') {
+                movingObj = allPieceObjects.find(
+                    p => p.inUse && p.location && p.location.area === 'board' &&
+                         p.location.r === fromLoc.r && p.location.c === fromLoc.c
+                );
+                const wPos = rcToWorld(fromLoc.r, fromLoc.c);
+                startWorldPos = new THREE.Vector3(wPos.x, 0.04, wPos.z);
+            } else if (fromLoc.area === 'drawer') {
+                movingObj = allPieceObjects.find(
+                    p => p.inUse && p.location && p.location.area === 'drawer' &&
+                         p.location.drawerColor === fromLoc.drawerColor && p.location.slotIndex === fromLoc.slotIndex
+                );
+                const srcDrawer = drawers[fromLoc.drawerColor];
+                const srcSlot = srcDrawer.slots[fromLoc.slotIndex];
+                srcDrawer.group.updateMatrixWorld(true);
+                startWorldPos = new THREE.Vector3(srcSlot.localX, srcSlot.localY, srcSlot.localZ)
+                    .applyMatrix4(srcDrawer.group.matrixWorld);
+                fromDrawerInfo = { dObj: srcDrawer, slot: srcSlot };
+            }
+
+            // 출발지 비우기 (복사 방지)
+            if (fromLoc.area === 'board') {
+                boardState[fromLoc.r][fromLoc.c] = null;
+            } else if (fromLoc.area === 'drawer') {
+                drawerContents[fromLoc.drawerColor][fromLoc.slotIndex] = null;
+            }
+
+            // 도착지 처리
+            if (toLoc.area === 'board') {
+                const captured = boardState[toLoc.r][toLoc.c];
+                boardState[toLoc.r][toLoc.c] = { color: movingPiece.color, type: movingPiece.type };
+
+                if (animateMove && movingObj && startWorldPos) {
+                    // 이동하는 기물 메시를 제외한 나머지 기물만 동기화하여 순간이동 방지
+                    movingObj.inUse = true;
+                    movingObj.location = { area: 'board', r: toLoc.r, c: toLoc.c };
+
+                    allPieceObjects.forEach(p => {
+                        if (p !== movingObj) {
+                            p.inUse = false;
+                            p.location = null;
+                        }
+                    });
+                    for (let r = 0; r < 8; r++) {
+                        for (let c = 0; c < 8; c++) {
+                            if (r === toLoc.r && c === toLoc.c) continue;
+                            const item = boardState[r][c];
+                            if (!item) continue;
+                            const found = allPieceObjects.find(p => !p.inUse && p.color === item.color && p.type === item.type);
+                            if (!found) continue;
+                            found.inUse = true;
+                            found.location = { area: 'board', r, c };
+                            if (found.mesh.parent !== boardGroup) boardGroup.add(found.mesh);
+                            const pos = rcToWorld(r, c);
+                            found.mesh.scale.set(1, 1, 1);
+                            found.mesh.position.set(pos.x, 0.04, pos.z);
+                            found.mesh.visible = true;
+                        }
+                    }
+                    ['w', 'b'].forEach(dColor => {
+                        const dObj = drawers[dColor];
+                        for (let idx = 0; idx < 48; idx++) {
+                            const item = drawerContents[dColor][idx];
+                            if (!item) continue;
+                            const found = allPieceObjects.find(p => !p.inUse && p.color === item.color && p.type === item.type);
+                            if (!found) continue;
+                            const slot = dObj.slots[idx];
+                            found.inUse = true;
+                            found.location = { area: 'drawer', drawerColor: dColor, slotIndex: idx };
+                            if (found.mesh.parent !== dObj.group) dObj.group.add(found.mesh);
+                            found.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                            found.mesh.position.set(slot.localX, slot.localY, slot.localZ);
+                            found.mesh.visible = true;
+                        }
+                    });
+                    allPieceObjects.forEach(p => {
+                        if (!p.inUse && p !== movingObj) p.mesh.visible = false;
+                    });
+
+                    // 출발 위치에서 목표 칸까지 포물선 비행 애니메이션 등록
+                    const destWorld = rcToWorld(toLoc.r, toLoc.c);
+                    const endPos = new THREE.Vector3(destWorld.x, 0.04, destWorld.z);
+                    if (movingObj.mesh.parent !== scene) scene.add(movingObj.mesh);
+                    movingObj.mesh.position.copy(startWorldPos);
+                    movingObj.mesh.visible = true;
+
+                    flyingAnimations.push({
+                        mode: 'toBoard',
+                        pObj: movingObj,
+                        startPos: startWorldPos.clone(),
+                        endPos,
+                        fromDrawer: fromDrawerInfo,
+                        soundIndex: captured ? 3 : 0,
+                        progress: 0
+                    });
+                } else {
+                    syncAllPieces();
+                    SoundFX.playBoardPlace(captured ? 25 : 0);
+                }
+
+                if (captured) {
+                    const pos = rcToWorld(toLoc.r, toLoc.c);
+                    triggerStoreToDrawerAnimation(captured, new THREE.Vector3(pos.x, 0.25, pos.z), captured.color);
+                    updateStatus(`${COLOR_NAMES[captured.color]} ${PIECE_NAMES[captured.type]} 기물이 잡혀 ${COLOR_NAMES[captured.color]} 서랍으로 수납되었습니다.`);
+                } else {
+                    updateStatus(`${COLOR_NAMES[movingPiece.color]} ${PIECE_NAMES[movingPiece.type]} 이동 완료`);
+                }
+            } else if (toLoc.area === 'drawer') {
+                const existing = drawerContents[toLoc.drawerColor][toLoc.slotIndex];
+                if (existing) {
+                    const emptyIdx = findFirstEmptyDrawerSlot(toLoc.drawerColor);
+                    if (emptyIdx !== -1) {
+                        drawerContents[toLoc.drawerColor][emptyIdx] = existing;
+                    }
+                }
+                drawerContents[toLoc.drawerColor][toLoc.slotIndex] = { color: movingPiece.color, type: movingPiece.type };
+
+                const destDrawer = drawers[toLoc.drawerColor];
+                const destSlot = destDrawer.slots[toLoc.slotIndex];
+                destDrawer.group.updateMatrixWorld(true);
+                const endWorldPos = new THREE.Vector3(destSlot.localX, destSlot.localY, destSlot.localZ)
+                    .applyMatrix4(destDrawer.group.matrixWorld);
+
+                syncAllPieces();
+
+                if (animateMove && startWorldPos) {
+                    const landedObj = allPieceObjects.find(
+                        p => p.inUse && p.location && p.location.area === 'drawer' &&
+                             p.location.drawerColor === toLoc.drawerColor && p.location.slotIndex === toLoc.slotIndex
+                    );
+                    if (landedObj) {
+                        if (fromLoc.area === 'drawer' && fromLoc.drawerColor === toLoc.drawerColor && fromDrawerInfo) {
+                            if (landedObj.mesh.parent !== destDrawer.group) destDrawer.group.add(landedObj.mesh);
+                            landedObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                            landedObj.mesh.position.set(fromDrawerInfo.slot.localX, fromDrawerInfo.slot.localY, fromDrawerInfo.slot.localZ);
+                            flyingAnimations.push({
+                                mode: 'drawerReorder',
+                                pObj: landedObj,
+                                fromDrawer: fromDrawerInfo,
+                                dObj: destDrawer,
+                                slot: destSlot,
+                                soundIndex: toLoc.slotIndex,
+                                progress: 0
+                            });
+                        } else {
+                            if (landedObj.mesh.parent !== scene) scene.add(landedObj.mesh);
+                            landedObj.mesh.scale.set(fromLoc.area === 'drawer' ? DRAWER_PIECE_SCALE : 1, fromLoc.area === 'drawer' ? DRAWER_PIECE_SCALE : 1, fromLoc.area === 'drawer' ? DRAWER_PIECE_SCALE : 1);
+                            landedObj.mesh.position.copy(startWorldPos);
+                            flyingAnimations.push({
+                                pObj: landedObj,
+                                startPos: startWorldPos.clone(),
+                                endPos: endWorldPos,
+                                dObj: destDrawer,
+                                slot: destSlot,
+                                soundIndex: toLoc.slotIndex,
+                                progress: 0
+                            });
+                        }
+                    }
+                } else {
+                    SoundFX.playDrawerPlace(toLoc.slotIndex);
+                }
+
+                updateStatus(`${COLOR_NAMES[movingPiece.color]} ${PIECE_NAMES[movingPiece.type]} 기물을 서랍 슬롯에 보관했습니다.`);
+            }
+
+            clearSelection();
+            return true;
+        }
+
+        function bind3DInteractions() {
+            const dom = renderer.domElement;
+
+            dom.addEventListener('contextmenu', e => e.preventDefault());
+
+            dom.addEventListener('pointerdown', e => {
+                getPointerNDC(e.clientX, e.clientY);
+                camera.updateMatrixWorld();
+
+                // 휠 버튼(button === 1) 드래그: 화면 패닝(이동)
+                if (e.button === 1) {
+                    e.preventDefault();
+                    isPanning = true;
+                    lastPointerPos = { x: e.clientX, y: e.clientY };
+                    return;
+                }
+
+                // 우클릭(button === 2) 드래그: 카메라 공전 회전
+                if (e.button === 2) {
+                    isOrbiting = true;
+                    lastPointerPos = { x: e.clientX, y: e.clientY };
+                    return;
+                }
+
+                if (e.button !== 0) return;
+
+                // 1. 서랍 전면 패널·손잡이 클릭 여부 검사 (좌/우 개별 여닫기)
+                raycaster.setFromCamera(pointer, camera);
+                const handleMeshes = [drawers.w.handleMesh, drawers.b.handleMesh].filter(Boolean);
+                const handleHits = raycaster.intersectObjects(handleMeshes, true);
+                if (handleHits.length > 0) {
+                    let obj = handleHits[0].object;
+                    while (obj && !obj.userData.drawerColor) obj = obj.parent;
+                    if (obj && obj.userData.drawerColor) {
+                        toggleSingleDrawer(obj.userData.drawerColor);
+                        return;
+                    }
+                }
+
+                // 2. 기물 피킹 검사
+                const pickedPiece = pickPieceAtPointer();
+                if (pickedPiece && pickedPiece.location) {
+                    dragState = {
+                        pObj: pickedPiece,
+                        fromLoc: { ...pickedPiece.location },
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        hasMoved: false
+                    };
+                    return;
+                }
+
+                // 3. 이미 선택된 기물이 있을 때 빈 칸/슬롯 클릭 시 이동 배치 (클릭 이동 애니메이션 활성화)
+                if (selectedSource) {
+                    const targetLoc = pickDropTargetAtPointer();
+                    if (targetLoc) {
+                        executeMove(selectedSource, targetLoc, true);
+                        return;
+                    } else {
+                        clearSelection();
+                    }
+                }
+            });
+
+            window.addEventListener('pointermove', e => {
+                if (isPanning) {
+                    const dx = e.clientX - lastPointerPos.x;
+                    const dy = e.clientY - lastPointerPos.y;
+                    lastPointerPos = { x: e.clientX, y: e.clientY };
+
+                    const panSpeed = cameraState.radius * 0.0014;
+                    const right = new THREE.Vector3();
+                    const up = new THREE.Vector3();
+                    camera.getWorldDirection(up);
+                    right.crossVectors(up, camera.up).normalize();
+                    const camUp = new THREE.Vector3().crossVectors(right, up).normalize();
+
+                    cameraState.target.addScaledVector(right, -dx * panSpeed);
+                    cameraState.target.addScaledVector(camUp, dy * panSpeed);
+                    updateCameraPosition();
+                    return;
+                }
+
+                if (isOrbiting) {
+                    const dx = e.clientX - lastPointerPos.x;
+                    const dy = e.clientY - lastPointerPos.y;
+                    lastPointerPos = { x: e.clientX, y: e.clientY };
+
+                    cameraState.theta -= dx * 0.0075;
+                    cameraState.phi = Math.max(0.14, Math.min(Math.PI / 2 - 0.06, cameraState.phi - dy * 0.0075));
+                    updateCameraPosition();
+                    return;
+                }
+
+                if (dragState) {
+                    const dist = Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY);
+                    if (dist > 5) {
+                        dragState.hasMoved = true;
+                    }
+                    if (dragState.hasMoved) {
+                        getPointerNDC(e.clientX, e.clientY);
+                        raycaster.setFromCamera(pointer, camera);
+
+                        // 드래그 중에는 씬 최상위로 올려 자유 이동
+                        if (dragState.pObj.mesh.parent !== scene) {
+                            scene.add(dragState.pObj.mesh);
+                        }
+                        dragState.pObj.mesh.scale.set(1, 1, 1);
+
+                        const hitPt = new THREE.Vector3();
+                        if (raycaster.ray.intersectPlane(dragPlane, hitPt)) {
+                            dragState.pObj.mesh.position.set(hitPt.x, 0.45, hitPt.z);
+                        }
+                    }
+                }
+            });
+
+            window.addEventListener('pointerup', e => {
+                if (isPanning) {
+                    isPanning = false;
+                    return;
+                }
+                if (isOrbiting) {
+                    isOrbiting = false;
+                    return;
+                }
+
+                if (dragState) {
+                    const { pObj, fromLoc, hasMoved } = dragState;
+                    dragState = null;
+
+                    if (!hasMoved) {
+                        // 단순 클릭: 선택 토글 또는 상대 기물 잡기/슬롯 배치 (클릭 이동 애니메이션 활성화)
+                        if (selectedSource) {
+                            const sameSpot =
+                                (selectedSource.area === 'board' && fromLoc.area === 'board' &&
+                                 selectedSource.r === fromLoc.r && selectedSource.c === fromLoc.c) ||
+                                (selectedSource.area === 'drawer' && fromLoc.area === 'drawer' &&
+                                 selectedSource.drawerColor === fromLoc.drawerColor && selectedSource.slotIndex === fromLoc.slotIndex);
+
+                            if (sameSpot) {
+                                clearSelection();
+                            } else {
+                                executeMove(selectedSource, fromLoc, true);
+                            }
+                        } else {
+                            highlightSelection(fromLoc);
+                            updateStatus(`${COLOR_NAMES[pObj.color]} ${PIECE_NAMES[pObj.type]} 선택됨 — 이동할 칸이나 서랍 슬롯을 클릭하세요.`);
+                        }
+                        return;
+                    }
+
+                    // 드래그 드롭 처리 (이미 사용자가 직접 드래그해 가져다 놓았으므로 즉시 안착)
+                    getPointerNDC(e.clientX, e.clientY);
+                    const dropTarget = pickDropTargetAtPointer();
+
+                    if (dropTarget) {
+                        const moved = executeMove(fromLoc, dropTarget, false);
+                        if (!moved) syncAllPieces();
+                    } else if (fromLoc.area === 'board') {
+                        // 보드 위 기물을 보드 밖 허공에 드롭하면 본래 색 서랍으로 자동 수납
+                        const pieceData = boardState[fromLoc.r] ? boardState[fromLoc.r][fromLoc.c] : null;
+                        if (pieceData) {
+                            pushHistory();
+                            const startPos = pObj.mesh.position.clone();
+                            boardState[fromLoc.r][fromLoc.c] = null;
+                            triggerStoreToDrawerAnimation(pieceData, startPos, pieceData.color);
+                            clearSelection();
+                            updateStatus(`${COLOR_NAMES[pieceData.color]} ${PIECE_NAMES[pieceData.type]} 기물을 서랍에 수납했습니다.`);
+                        } else {
+                            clearSelection();
+                            syncAllPieces();
+                        }
+                    } else {
+                        syncAllPieces();
+                    }
+                }
+            });
+
+            // 보드 위 기물 더블클릭 시 즉시 본래 색상 서랍으로 수납
+            dom.addEventListener('dblclick', e => {
+                getPointerNDC(e.clientX, e.clientY);
+                const picked = pickPieceAtPointer();
+                if (picked && picked.location && picked.location.area === 'board') {
+                    const { r, c } = picked.location;
+                    const pieceData = boardState[r][c];
+                    if (!pieceData) return;
+                    pushHistory();
+                    const pos = rcToWorld(r, c);
+                    boardState[r][c] = null;
+                    triggerStoreToDrawerAnimation(pieceData, new THREE.Vector3(pos.x, 0.25, pos.z), pieceData.color);
+                    clearSelection();
+                    updateStatus(`${COLOR_NAMES[pieceData.color]} ${PIECE_NAMES[pieceData.type]} 기물을 서랍으로 수납했습니다.`);
+                }
+            });
+
+            // 마우스 휠 줌 인/아웃
+            dom.addEventListener('wheel', e => {
+                e.preventDefault();
+                cameraState.radius = Math.max(7.5, Math.min(34, cameraState.radius + e.deltaY * 0.012));
+                updateCameraPosition();
+            }, { passive: false });
+        }
+
+        function toggleSingleDrawer(color) {
+            const dObj = drawers[color];
+            dObj.isOpen = !dObj.isOpen;
+            const sign = color === 'w' ? 1 : -1;
+            dObj.targetX = sign * (dObj.isOpen ? DRAWER_OPEN_X : DRAWER_CLOSED_X);
+            SoundFX.playDrawerSlide(dObj.isOpen, sign * 0.45);
+            showToast(`${COLOR_NAMES[color]} 서랍을 ${dObj.isOpen ? '열었습니다' : '닫았습니다'}.`);
+        }
+
+        function bindUIButtons() {
+            document.getElementById('btn-toggle-drawers').addEventListener('click', () => {
+                const anyClosed = !drawers.w.isOpen || !drawers.b.isOpen;
+                ['w', 'b'].forEach(col => {
+                    const sign = col === 'w' ? 1 : -1;
+                    if (drawers[col].isOpen !== anyClosed) {
+                        SoundFX.playDrawerSlide(anyClosed, sign * 0.45);
+                    }
+                    drawers[col].isOpen = anyClosed;
+                    drawers[col].targetX = sign * (anyClosed ? DRAWER_OPEN_X : DRAWER_CLOSED_X);
+                });
+                showToast(anyClosed ? '양쪽 서랍을 모두 열었습니다.' : '양쪽 서랍을 모두 닫았습니다.');
+            });
+
+            document.getElementById('btn-standard').addEventListener('click', () => {
+                setupStandardPosition(true, true);
+                showToast(
+                    (!drawers.w.isOpen || !drawers.b.isOpen)
+                        ? '서랍을 연 뒤 표준 초기 배치를 진행합니다.'
+                        : '서랍에서 기물을 꺼내 표준 초기 배치를 진행합니다.'
+                );
+            });
+
+            document.getElementById('btn-clear').addEventListener('click', () => {
+                clearBoardWithAnimation();
+            });
+
+            document.getElementById('btn-flip').addEventListener('click', () => {
+                isFlipped = !isFlipped;
+                cameraState.theta = isFlipped ? Math.PI : 0;
+                updateCameraPosition();
+                showToast(isFlipped ? '흑(Black) 진영 시점으로 전환했습니다.' : '백(White) 진영 시점으로 전환했습니다.');
+            });
+
+            document.getElementById('btn-view-angle').addEventListener('click', () => {
+                isTopView = !isTopView;
+                cameraState.phi = isTopView ? 0.16 : 0.86;
+                cameraState.radius = isTopView ? 19.2 : 17.8;
+                updateCameraPosition();
+                showToast(isTopView ? '탑뷰(수직 조감도)로 전환했습니다.' : '입체 원근 시점으로 전환했습니다.');
+            });
+
+            document.getElementById('btn-undo').addEventListener('click', () => {
+                undoLastAction();
+            });
+
+            const bishopInput = document.getElementById('input-bishop-obj');
+            document.getElementById('btn-load-bishop').addEventListener('click', () => {
+                bishopInput.value = '';
+                bishopInput.click();
+            });
+
+            bishopInput.addEventListener('change', (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                if (typeof THREE.OBJLoader === 'undefined') {
+                    showToast('OBJLoader를 불러오지 못했습니다. 네트워크 연결을 확인해주세요.');
+                    return;
+                }
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    try {
+                        const loader = new THREE.OBJLoader();
+                        const parsed = loader.parse(ev.target.result);
+
+                        // 바운딩 박스 기준 자동 스케일링 및 바닥 정렬 (목표 높이 1.35)
+                        const box = new THREE.Box3().setFromObject(parsed);
+                        const size = new THREE.Vector3();
+                        const center = new THREE.Vector3();
+                        box.getSize(size);
+                        box.getCenter(center);
+
+                        const maxDim = Math.max(size.y, 0.0001);
+                        const targetHeight = 1.35;
+                        const scaleFactor = targetHeight / maxDim;
+
+                        parsed.position.set(-center.x * scaleFactor, -box.min.y * scaleFactor, -center.z * scaleFactor);
+                        parsed.scale.setScalar(scaleFactor);
+
+                        const normalizedTemplate = new THREE.Group();
+                        normalizedTemplate.add(parsed);
+
+                        // 모든 백/흑 비숍 메시 교체 및 무광 원목 재질·그림자 적용
+                        allPieceObjects.forEach(pObj => {
+                            if (pObj.type !== 'b') return;
+                            const mat = pObj.color === 'w' ? materials.whitePiece : materials.blackPiece;
+                            const clone = normalizedTemplate.clone(true);
+                            clone.traverse(child => {
+                                if (child.isMesh) {
+                                    child.material = mat;
+                                    child.castShadow = true;
+                                    child.receiveShadow = true;
+                                }
+                                child.userData.pieceObj = pObj;
+                            });
+                            clone.userData.pieceObj = pObj;
+
+                            const parent = pObj.mesh.parent;
+                            clone.position.copy(pObj.mesh.position);
+                            clone.scale.copy(pObj.mesh.scale);
+                            clone.visible = pObj.mesh.visible;
+
+                            if (parent) {
+                                parent.remove(pObj.mesh);
+                                parent.add(clone);
+                            }
+                            pObj.mesh = clone;
+                        });
+
+                        showToast(`${file.name} 파일로 비숍 모델을 교체했습니다.`);
+                        updateStatus(`사용자 정의 비숍 모델(${file.name})이 자동 크기 조절 및 무광 원목 재질로 적용되었습니다.`);
+                    } catch (err) {
+                        console.error(err);
+                        showToast('OBJ 파일 파싱에 실패했습니다.');
+                    }
+                };
+                reader.readAsText(file);
+            });
+
+            window.addEventListener('keydown', e => {
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                    e.preventDefault();
+                    undoLastAction();
+                } else if (e.key === 'Escape') {
+                    clearSelection();
+                }
+            });
+        }
+
+        function animateLoop() {
+            requestAnimationFrame(animateLoop);
+
+            // 좌·우 원목 서랍 슬라이딩 보간
+            ['w', 'b'].forEach(col => {
+                const dObj = drawers[col];
+                if (dObj && dObj.group) {
+                    const diff = dObj.targetX - dObj.currentX;
+                    if (Math.abs(diff) > 0.001) {
+                        dObj.currentX += diff * 0.14;
+                        dObj.group.position.x = dObj.currentX;
+                    } else {
+                        dObj.currentX = dObj.targetX;
+                        dObj.group.position.x = dObj.currentX;
+                    }
+                }
+            });
+
+            // 서랍 수납 및 보드 배치 포물선 비행 애니메이션
+            for (let i = flyingAnimations.length - 1; i >= 0; i--) {
+                const anim = flyingAnimations[i];
+                anim.progress += 0.055;
+                if (anim.progress < 0) continue;
+
+                if (anim.mode === 'toBoard') {
+                    // 서랍에서 꺼내 체스판 위 제자리로 배치하는 애니메이션
+                    if (anim.progress >= 1) {
+                        if (anim.pObj.mesh.parent !== boardGroup) {
+                            boardGroup.add(anim.pObj.mesh);
+                        }
+                        anim.pObj.mesh.scale.set(1, 1, 1);
+                        anim.pObj.mesh.position.copy(anim.endPos);
+                        SoundFX.playBoardPlace(((anim.soundIndex % 7) - 3) * 10);
+                        flyingAnimations.splice(i, 1);
+                    } else {
+                        const t = anim.progress;
+                        const ease = 1 - Math.pow(1 - t, 3);
+                        const curStart = anim.fromDrawer
+                            ? new THREE.Vector3(anim.fromDrawer.slot.localX, anim.fromDrawer.slot.localY, anim.fromDrawer.slot.localZ)
+                                .applyMatrix4(anim.fromDrawer.dObj.group.matrixWorld)
+                            : anim.startPos;
+
+                        if (anim.pObj.mesh.parent !== scene) {
+                            scene.add(anim.pObj.mesh);
+                        }
+                        const arcHeight = Math.sin(t * Math.PI) * 2.2;
+                        anim.pObj.mesh.position.lerpVectors(curStart, anim.endPos, ease);
+                        anim.pObj.mesh.position.y += arcHeight;
+                        const sc = DRAWER_PIECE_SCALE + (1 - DRAWER_PIECE_SCALE) * ease;
+                        anim.pObj.mesh.scale.set(sc, sc, sc);
+                    }
+                    continue;
+                }
+
+                if (anim.mode === 'drawerReorder') {
+                    // 서랍 내부 슬롯 정렬 이동 (순간이동 없이 부드럽게 슬롯 이동)
+                    if (anim.progress >= 1) {
+                        if (anim.pObj.mesh.parent !== anim.dObj.group) {
+                            anim.dObj.group.add(anim.pObj.mesh);
+                        }
+                        anim.pObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                        anim.pObj.mesh.position.set(anim.slot.localX, anim.slot.localY, anim.slot.localZ);
+                        flyingAnimations.splice(i, 1);
+                    } else {
+                        const t = anim.progress;
+                        const ease = 1 - Math.pow(1 - t, 3);
+                        if (anim.pObj.mesh.parent !== anim.dObj.group) {
+                            anim.dObj.group.add(anim.pObj.mesh);
+                        }
+                        anim.pObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                        const sx = anim.fromDrawer ? anim.fromDrawer.slot.localX : anim.slot.localX;
+                        const sy = anim.fromDrawer ? anim.fromDrawer.slot.localY : anim.slot.localY;
+                        const sz = anim.fromDrawer ? anim.fromDrawer.slot.localZ : anim.slot.localZ;
+                        anim.pObj.mesh.position.set(
+                            sx + (anim.slot.localX - sx) * ease,
+                            sy + (anim.slot.localY - sy) * ease + Math.sin(t * Math.PI) * 0.45,
+                            sz + (anim.slot.localZ - sz) * ease
+                        );
+                    }
+                    continue;
+                }
+
+                if (anim.progress >= 1) {
+                    if (anim.pObj.mesh.parent !== anim.dObj.group) {
+                        anim.dObj.group.add(anim.pObj.mesh);
+                    }
+                    anim.pObj.mesh.scale.set(DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE, DRAWER_PIECE_SCALE);
+                    anim.pObj.mesh.position.set(anim.slot.localX, anim.slot.localY, anim.slot.localZ);
+                    SoundFX.playDrawerPlace(anim.soundIndex ?? anim.slot.index);
+
+                    // 원래 닫혀 있던 서랍에서 자동 수납된 경우, 같은 서랍으로 날아가는 다른 기물이 없으면 다시 닫기
+                    if (anim.autoCloseAfter && anim.drawerColor) {
+                        const col = anim.drawerColor;
+                        const hasMoreForSameDrawer = flyingAnimations.some(
+                            (other, idx) => idx !== i && other.drawerColor === col
+                        );
+                        if (!hasMoreForSameDrawer && drawers[col].isOpen) {
+                            setTimeout(() => {
+                                if (drawers[col].isOpen) {
+                                    const sign = col === 'w' ? 1 : -1;
+                                    drawers[col].isOpen = false;
+                                    drawers[col].targetX = sign * DRAWER_CLOSED_X;
+                                    SoundFX.playDrawerSlide(false, sign * 0.45);
+                                }
+                            }, 180);
+                        }
+                    }
+
+                    flyingAnimations.splice(i, 1);
+                } else {
+                    const t = anim.progress;
+                    const ease = 1 - Math.pow(1 - t, 3);
+                    const curEnd = new THREE.Vector3(anim.slot.localX, anim.slot.localY, anim.slot.localZ)
+                        .applyMatrix4(anim.dObj.group.matrixWorld);
+
+                    if (anim.pObj.mesh.parent !== scene) {
+                        scene.add(anim.pObj.mesh);
+                    }
+                    const arcHeight = Math.sin(t * Math.PI) * 2.2;
+                    anim.pObj.mesh.position.lerpVectors(anim.startPos, curEnd, ease);
+                    anim.pObj.mesh.position.y += arcHeight;
+                    const sc = 1 - (1 - DRAWER_PIECE_SCALE) * ease;
+                    anim.pObj.mesh.scale.set(sc, sc, sc);
+                }
+            }
+
+            if (renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.style.opacity = '1';
+            clearTimeout(toast._timer);
+            toast._timer = setTimeout(() => {
+                toast.style.opacity = '0';
+            }, 2200);
+        }
+
+        function updateStatus(msg) {
+            const el = document.getElementById('status-text');
+            if (el) el.textContent = msg;
+        }
+
+        function initApp() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x140f0b);
+            scene.fog = new THREE.FogExp2(0x140f0b, 0.016);
+
+            camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 120);
+            updateCameraPosition();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.02;
+            container.appendChild(renderer.domElement);
+
+            // 스튜디오 원목 조명 및 입체 그림자 세팅
+            const hemiLight = new THREE.HemisphereLight(0xfff5e4, 0x2b1d12, 0.58);
+            scene.add(hemiLight);
+
+            const dirLight = new THREE.DirectionalLight(0xfff1dc, 1.25);
+            dirLight.position.set(12, 20, 14);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 4096;
+            dirLight.shadow.mapSize.height = 4096;
+            dirLight.shadow.camera.near = 2;
+            dirLight.shadow.camera.far = 55;
+            const d = 16;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            dirLight.shadow.bias = -0.0003;
+            dirLight.shadow.normalBias = 0.02;
+            scene.add(dirLight);
+
+            const fillLight = new THREE.DirectionalLight(0xfde68a, 0.28);
+            fillLight.position.set(-12, 11, -11);
+            fillLight.castShadow = true;
+            fillLight.shadow.mapSize.width = 1024;
+            fillLight.shadow.mapSize.height = 1024;
+            fillLight.shadow.camera.near = 2;
+            fillLight.shadow.camera.far = 45;
+            fillLight.shadow.camera.left = -14;
+            fillLight.shadow.camera.right = 14;
+            fillLight.shadow.camera.top = 14;
+            fillLight.shadow.camera.bottom = -14;
+            fillLight.shadow.bias = -0.0004;
+            scene.add(fillLight);
+
+            // 테이블 바닥면
+            const tableMesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(90, 90),
+                new THREE.MeshStandardMaterial({ color: 0x16110d, roughness: 0.96, metalness: 0.0 })
+            );
+            tableMesh.rotation.x = -Math.PI / 2;
+            tableMesh.position.y = -BOARD_THICKNESS - 0.01;
+            tableMesh.receiveShadow = true;
+            scene.add(tableMesh);
+
+            boardGroup = new THREE.Group();
+            scene.add(boardGroup);
+
+            buildWoodenChessBoard();
+            initAllPiecesPool();
+            setupStandardPosition(false);
+            bind3DInteractions();
+            bindUIButtons();
+
+            window.addEventListener('resize', () => {
+                if (!container || !renderer || !camera) return;
+                camera.aspect = container.clientWidth / container.clientHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(container.clientWidth, container.clientHeight);
+            });
+
+            animateLoop();
+        }
+
+        window.onload = function () {
+            initApp();
+        };
+    </script>
+</body>
+</html>
