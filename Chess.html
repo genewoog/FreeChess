@@ -71,10 +71,9 @@
                 <button id="btn-undo" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-medium transition cursor-pointer disabled:opacity-40 flex items-center gap-1" disabled>
                     <span>↩</span> 되돌리기
                 </button>
-                <input id="input-bishop-obj" type="file" accept=".obj" class="hidden" />
-                <button id="btn-load-bishop" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-200 border border-amber-700/50 text-xs font-medium transition cursor-pointer flex items-center gap-1">
-                    <span>♗</span> 비숍 .obj 불러오기
-                </button>
+                <span class="px-2.5 py-1.5 rounded-lg bg-stone-800 text-amber-200 border border-amber-700/50 text-xs font-medium flex items-center gap-1">
+                    <span>♗</span> 사용자 비숍 모델 자동 적용
+                </span>
             </div>
         </div>
     </header>
@@ -2231,6 +2230,85 @@
             showToast(`${COLOR_NAMES[color]} 서랍을 ${dObj.isOpen ? '열었습니다' : '닫았습니다'}.`);
         }
 
+        async function loadBundledBishopModel() {
+            try {
+                const response = await fetch('./bishop.obj.gz');
+                if (!response.ok) throw new Error('bishop.obj.gz를 불러오지 못했습니다.');
+
+                // 모델 파일은 gzip으로 압축된 OBJ이며, 브라우저에서 풀어 OBJLoader에 전달합니다.
+                const compressed = await response.arrayBuffer();
+                if (typeof DecompressionStream === 'undefined') {
+                    throw new Error('이 브라우저는 gzip 압축 해제를 지원하지 않습니다.');
+                }
+                const decompressedStream = new Blob([compressed]).stream()
+                    .pipeThrough(new DecompressionStream('gzip'));
+                const objText = await new Response(decompressedStream).text();
+
+                const loader = new THREE.OBJLoader();
+                const parsed = loader.parse(objText);
+
+                // 원본 OBJ는 Z-up이므로 Three.js의 Y-up 좌표계로 회전합니다.
+                parsed.rotation.x = -Math.PI / 2;
+                parsed.updateMatrixWorld(true);
+
+                // 기존 기물과 같은 높이(1.35)를 유지하고 바닥에 맞춥니다.
+                const box = new THREE.Box3().setFromObject(parsed);
+                const size = new THREE.Vector3();
+                const center = new THREE.Vector3();
+                box.getSize(size);
+                box.getCenter(center);
+
+                const targetHeight = 1.35;
+                const scaleFactor = targetHeight / Math.max(size.y, 0.0001);
+                parsed.position.set(
+                    -center.x * scaleFactor,
+                    -box.min.y * scaleFactor,
+                    -center.z * scaleFactor
+                );
+                parsed.scale.setScalar(scaleFactor);
+                parsed.updateMatrixWorld(true);
+
+                const normalizedTemplate = new THREE.Group();
+                normalizedTemplate.add(parsed);
+
+                // 모든 백/흑 비숍에 기존 HTML 재질을 적용합니다.
+                allPieceObjects.forEach(pObj => {
+                    if (pObj.type !== 'b') return;
+                    const mat = pObj.color === 'w' ? materials.whitePiece : materials.blackPiece;
+                    const clone = normalizedTemplate.clone(true);
+                    clone.traverse(child => {
+                        if (child.isMesh) {
+                            child.material = mat;
+                            child.castShadow = true;
+                            child.receiveShadow = true;
+                        }
+                        child.userData.pieceObj = pObj;
+                    });
+                    clone.userData.pieceObj = pObj;
+
+                    const oldMesh = pObj.mesh;
+                    const parent = oldMesh.parent;
+                    clone.position.copy(oldMesh.position);
+                    clone.rotation.copy(oldMesh.rotation);
+                    clone.scale.copy(oldMesh.scale);
+                    clone.visible = oldMesh.visible;
+
+                    if (parent) {
+                        parent.remove(oldMesh);
+                        parent.add(clone);
+                    }
+                    pObj.mesh = clone;
+                });
+
+                updateStatus('업로드한 3D 비숍 모델이 백/흑 원목 재질과 기존 크기로 적용되었습니다.');
+                showToast('새 비숍 모델을 적용했습니다.');
+            } catch (err) {
+                console.error(err);
+                updateStatus('비숍 3D 파일을 불러오지 못했습니다. bishop.obj.gz 파일이 Chess.html과 같은 폴더에 있는지 확인해주세요.');
+                showToast('비숍 모델을 불러오지 못했습니다.');
+            }
+        }
+
         function bindUIButtons() {
             document.getElementById('btn-toggle-drawers').addEventListener('click', () => {
                 const anyClosed = !drawers.w.isOpen || !drawers.b.isOpen;
@@ -2275,79 +2353,6 @@
 
             document.getElementById('btn-undo').addEventListener('click', () => {
                 undoLastAction();
-            });
-
-            const bishopInput = document.getElementById('input-bishop-obj');
-            document.getElementById('btn-load-bishop').addEventListener('click', () => {
-                bishopInput.value = '';
-                bishopInput.click();
-            });
-
-            bishopInput.addEventListener('change', (e) => {
-                const file = e.target.files && e.target.files[0];
-                if (!file) return;
-                if (typeof THREE.OBJLoader === 'undefined') {
-                    showToast('OBJLoader를 불러오지 못했습니다. 네트워크 연결을 확인해주세요.');
-                    return;
-                }
-                const reader = new FileReader();
-                reader.onload = (ev) => {
-                    try {
-                        const loader = new THREE.OBJLoader();
-                        const parsed = loader.parse(ev.target.result);
-
-                        // 바운딩 박스 기준 자동 스케일링 및 바닥 정렬 (목표 높이 1.35)
-                        const box = new THREE.Box3().setFromObject(parsed);
-                        const size = new THREE.Vector3();
-                        const center = new THREE.Vector3();
-                        box.getSize(size);
-                        box.getCenter(center);
-
-                        const maxDim = Math.max(size.y, 0.0001);
-                        const targetHeight = 1.35;
-                        const scaleFactor = targetHeight / maxDim;
-
-                        parsed.position.set(-center.x * scaleFactor, -box.min.y * scaleFactor, -center.z * scaleFactor);
-                        parsed.scale.setScalar(scaleFactor);
-
-                        const normalizedTemplate = new THREE.Group();
-                        normalizedTemplate.add(parsed);
-
-                        // 모든 백/흑 비숍 메시 교체 및 무광 원목 재질·그림자 적용
-                        allPieceObjects.forEach(pObj => {
-                            if (pObj.type !== 'b') return;
-                            const mat = pObj.color === 'w' ? materials.whitePiece : materials.blackPiece;
-                            const clone = normalizedTemplate.clone(true);
-                            clone.traverse(child => {
-                                if (child.isMesh) {
-                                    child.material = mat;
-                                    child.castShadow = true;
-                                    child.receiveShadow = true;
-                                }
-                                child.userData.pieceObj = pObj;
-                            });
-                            clone.userData.pieceObj = pObj;
-
-                            const parent = pObj.mesh.parent;
-                            clone.position.copy(pObj.mesh.position);
-                            clone.scale.copy(pObj.mesh.scale);
-                            clone.visible = pObj.mesh.visible;
-
-                            if (parent) {
-                                parent.remove(pObj.mesh);
-                                parent.add(clone);
-                            }
-                            pObj.mesh = clone;
-                        });
-
-                        showToast(`${file.name} 파일로 비숍 모델을 교체했습니다.`);
-                        updateStatus(`사용자 정의 비숍 모델(${file.name})이 자동 크기 조절 및 무광 원목 재질로 적용되었습니다.`);
-                    } catch (err) {
-                        console.error(err);
-                        showToast('OBJ 파일 파싱에 실패했습니다.');
-                    }
-                };
-                reader.readAsText(file);
             });
 
             window.addEventListener('keydown', e => {
@@ -2575,6 +2580,7 @@
             buildWoodenChessBoard();
             initAllPiecesPool();
             setupStandardPosition(false);
+            loadBundledBishopModel();
             bind3DInteractions();
             bindUIButtons();
 
