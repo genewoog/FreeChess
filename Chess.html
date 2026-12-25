@@ -2230,82 +2230,162 @@
             showToast(`${COLOR_NAMES[color]} 서랍을 ${dObj.isOpen ? '열었습니다' : '닫았습니다'}.`);
         }
 
-        async function loadBundledBishopModel() {
+        async function loadBundledPieceModels() {
             try {
-                const response = await fetch('./bishop.obj.gz');
-                if (!response.ok) throw new Error('bishop.obj.gz를 불러오지 못했습니다.');
+                const response = await fetch('./models/chess-pieces.cp3d.gz');
+                if (!response.ok) throw new Error('3D 체스 기물 파일을 불러오지 못했습니다.');
 
-                // 모델 파일은 gzip으로 압축된 OBJ이며, 브라우저에서 풀어 OBJLoader에 전달합니다.
-                const compressed = await response.arrayBuffer();
                 if (typeof DecompressionStream === 'undefined') {
                     throw new Error('이 브라우저는 gzip 압축 해제를 지원하지 않습니다.');
                 }
-                const decompressedStream = new Blob([compressed]).stream()
+                const compressed = await response.arrayBuffer();
+                const stream = new Blob([compressed]).stream()
                     .pipeThrough(new DecompressionStream('gzip'));
-                const objText = await new Response(decompressedStream).text();
+                const buffer = await new Response(stream).arrayBuffer();
+                const view = new DataView(buffer);
+                let offset = 0;
 
-                const loader = new THREE.OBJLoader();
-                const parsed = loader.parse(objText);
+                const readU8 = () => view.getUint8(offset++);
+                const readU16 = () => {
+                    const value = view.getUint16(offset, true);
+                    offset += 2;
+                    return value;
+                };
+                const readF32 = () => {
+                    const value = view.getFloat32(offset, true);
+                    offset += 4;
+                    return value;
+                };
 
-                // 원본 OBJ는 Z-up이므로 Three.js의 Y-up 좌표계로 회전합니다.
-                parsed.rotation.x = -Math.PI / 2;
-                parsed.updateMatrixWorld(true);
+                const magic = String.fromCharCode(readU8(), readU8(), readU8(), readU8());
+                const version = readU8();
+                const modelCount = readU8();
+                if (magic !== 'CP3D' || version !== 1 || modelCount !== 6) {
+                    throw new Error('3D 기물 파일 형식이 올바르지 않습니다.');
+                }
 
-                // 기존 기물과 같은 높이(1.35)를 유지하고 바닥에 맞춥니다.
-                const box = new THREE.Box3().setFromObject(parsed);
-                const size = new THREE.Vector3();
-                const center = new THREE.Vector3();
-                box.getSize(size);
-                box.getCenter(center);
+                // 기존 Staunton 기물의 실제 높이를 체스판 한 칸(SQUARE_SIZE=1.0)에 맞춰 유지합니다.
+                const targetHeights = {
+                    p: 0.99,  // pawn: sphere top at y=0.99
+                    r: 1.09,  // rook: crenellations top at y=1.09
+                    n: 1.16,  // knight: ear top at y=1.16
+                    b: 1.405, // bishop: finial top at y=1.405
+                    q: 1.623, // queen: top ball at y=1.623
+                    k: 1.875  // king: cross top at y=1.875
+                };
+                const typeNames = { p: '폰', r: '룩', n: '나이트', b: '비숍', q: '퀸', k: '킹' };
+                const geometries = {};
 
-                const targetHeight = 1.35;
-                const scaleFactor = targetHeight / Math.max(size.y, 0.0001);
-                parsed.position.set(
-                    -center.x * scaleFactor,
-                    -box.min.y * scaleFactor,
-                    -center.z * scaleFactor
-                );
-                parsed.scale.setScalar(scaleFactor);
-                parsed.updateMatrixWorld(true);
+                for (let modelIndex = 0; modelIndex < modelCount; modelIndex++) {
+                    const type = String.fromCharCode(readU8());
+                    const vertexCount = readU16();
+                    const faceCount = readU16();
+                    const min = [readF32(), readF32(), readF32()];
+                    const max = [readF32(), readF32(), readF32()];
+                    if (!targetHeights[type] || !vertexCount || !faceCount) {
+                        throw new Error('지원하지 않는 기물 데이터가 포함되어 있습니다.');
+                    }
 
-                const normalizedTemplate = new THREE.Group();
-                normalizedTemplate.add(parsed);
-
-                // 모든 백/흑 비숍에 기존 HTML 재질을 적용합니다.
-                allPieceObjects.forEach(pObj => {
-                    if (pObj.type !== 'b') return;
-                    const mat = pObj.color === 'w' ? materials.whitePiece : materials.blackPiece;
-                    const clone = normalizedTemplate.clone(true);
-                    clone.traverse(child => {
-                        if (child.isMesh) {
-                            child.material = mat;
-                            child.castShadow = true;
-                            child.receiveShadow = true;
+                    const positions = new Float32Array(vertexCount * 3);
+                    for (let i = 0; i < vertexCount; i++) {
+                        for (let axis = 0; axis < 3; axis++) {
+                            const quantized = readU16() / 65535;
+                            positions[i * 3 + axis] = min[axis] + quantized * (max[axis] - min[axis]);
                         }
-                        child.userData.pieceObj = pObj;
-                    });
-                    clone.userData.pieceObj = pObj;
+                    }
+                    const indices = new Uint16Array(faceCount * 3);
+                    for (let i = 0; i < indices.length; i++) indices[i] = readU16();
+
+                    const geometry = new THREE.BufferGeometry();
+                    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+                    geometry.computeVertexNormals();
+                    geometry.computeBoundingBox();
+                    geometry.computeBoundingSphere();
+                    geometries[type] = geometry;
+                }
+
+                const replacePiece = (pObj) => {
+                    const geometry = geometries[pObj.type];
+                    if (!geometry) return;
+
+                    const material = pObj.color === 'w' ? materials.whitePiece : materials.blackPiece;
+                    const modelRoot = new THREE.Group();
+                    const modelMesh = new THREE.Mesh(geometry, material);
+                    modelMesh.castShadow = true;
+                    modelMesh.receiveShadow = true;
+                    modelRoot.add(modelMesh);
+
+                    // 업로드한 3MF는 Z-up, Three.js 장면은 Y-up입니다.
+                    modelRoot.rotation.x = -Math.PI / 2;
+                    // 나이트는 원래 기물의 색상별 진행 방향을 유지합니다.
+                    if (pObj.type === 'n') {
+                        modelRoot.rotation.y = pObj.color === 'w' ? Math.PI / 2 : -Math.PI / 2;
+                    }
+                    modelRoot.updateMatrixWorld(true);
+
+                    const bounds = new THREE.Box3().setFromObject(modelRoot);
+                    const size = new THREE.Vector3();
+                    const center = new THREE.Vector3();
+                    bounds.getSize(size);
+                    bounds.getCenter(center);
+
+                    const scaleFactor = targetHeights[pObj.type] / Math.max(size.y, 0.0001);
+                    modelRoot.position.set(
+                        -center.x * scaleFactor,
+                        -bounds.min.y * scaleFactor,
+                        -center.z * scaleFactor
+                    );
+                    modelRoot.scale.setScalar(scaleFactor);
 
                     const oldMesh = pObj.mesh;
                     const parent = oldMesh.parent;
-                    clone.position.copy(oldMesh.position);
-                    clone.rotation.copy(oldMesh.rotation);
-                    clone.scale.copy(oldMesh.scale);
-                    clone.visible = oldMesh.visible;
+                    modelRoot.position.copy(modelRoot.position);
+                    modelRoot.position.add(oldMesh.position.clone().multiplyScalar(0));
+                    modelRoot.rotation.order = oldMesh.rotation.order;
+                    // Keep each piece's board/drawer transform and visibility.
+                    const normalizedPosition = modelRoot.position.clone();
+                    const normalizedRotation = modelRoot.rotation.clone();
+                    const normalizedScale = modelRoot.scale.clone();
+                    modelRoot.position.copy(oldMesh.position);
+                    modelRoot.rotation.copy(oldMesh.rotation);
+                    modelRoot.scale.copy(oldMesh.scale);
+                    // Apply model normalization under a child so board/drawer transforms remain unchanged.
+                    const normalizedModel = new THREE.Group();
+                    normalizedModel.position.copy(normalizedPosition);
+                    normalizedModel.rotation.copy(normalizedRotation);
+                    normalizedModel.scale.copy(normalizedScale);
+                    normalizedModel.add(modelMesh);
+                    const replacement = new THREE.Group();
+                    replacement.position.copy(oldMesh.position);
+                    replacement.rotation.copy(oldMesh.rotation);
+                    replacement.scale.copy(oldMesh.scale);
+                    replacement.visible = oldMesh.visible;
+                    replacement.add(normalizedModel);
+                    replacement.userData.pieceObj = pObj;
+                    replacement.traverse(child => {
+                        child.userData.pieceObj = pObj;
+                        if (child.isMesh) {
+                            child.material = material;
+                            child.castShadow = true;
+                            child.receiveShadow = true;
+                        }
+                    });
 
                     if (parent) {
                         parent.remove(oldMesh);
-                        parent.add(clone);
+                        parent.add(replacement);
                     }
-                    pObj.mesh = clone;
-                });
+                    pObj.mesh = replacement;
+                };
 
-                updateStatus('업로드한 3D 비숍 모델이 백/흑 원목 재질과 기존 크기로 적용되었습니다.');
-                showToast('새 비숍 모델을 적용했습니다.');
+                allPieceObjects.forEach(replacePiece);
+                updateStatus('폰부터 킹까지 6종의 새 3D 기물이 기존 크기·색상·원목 재질로 적용되었습니다.');
+                showToast('새 체스 기물 6종을 모두 적용했습니다.');
             } catch (err) {
                 console.error(err);
-                updateStatus('비숍 3D 파일을 불러오지 못했습니다. bishop.obj.gz 파일이 Chess.html과 같은 폴더에 있는지 확인해주세요.');
-                showToast('비숍 모델을 불러오지 못했습니다.');
+                updateStatus('3D 기물을 불러오지 못했습니다. models/chess-pieces.cp3d.gz 파일이 프로젝트에 있는지 확인해주세요.');
+                showToast('3D 기물 파일을 불러오지 못했습니다.');
             }
         }
 
@@ -2580,7 +2660,7 @@
             buildWoodenChessBoard();
             initAllPiecesPool();
             setupStandardPosition(false);
-            loadBundledBishopModel();
+            loadBundledPieceModels();
             bind3DInteractions();
             bindUIButtons();
 
