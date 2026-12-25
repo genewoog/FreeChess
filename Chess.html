@@ -2340,22 +2340,13 @@
 
                     const oldMesh = pObj.mesh;
                     const parent = oldMesh.parent;
-                    modelRoot.position.copy(modelRoot.position);
-                    modelRoot.position.add(oldMesh.position.clone().multiplyScalar(0));
-                    modelRoot.rotation.order = oldMesh.rotation.order;
-                    // Keep each piece's board/drawer transform and visibility.
-                    const normalizedPosition = modelRoot.position.clone();
-                    const normalizedRotation = modelRoot.rotation.clone();
-                    const normalizedScale = modelRoot.scale.clone();
-                    modelRoot.position.copy(oldMesh.position);
-                    modelRoot.rotation.copy(oldMesh.rotation);
-                    modelRoot.scale.copy(oldMesh.scale);
-                    // Apply model normalization under a child so board/drawer transforms remain unchanged.
+                    // Keep the original board/drawer transform outside the normalized model transform.
                     const normalizedModel = new THREE.Group();
-                    normalizedModel.position.copy(normalizedPosition);
-                    normalizedModel.rotation.copy(normalizedRotation);
-                    normalizedModel.scale.copy(normalizedScale);
+                    normalizedModel.position.copy(modelRoot.position);
+                    normalizedModel.rotation.copy(modelRoot.rotation);
+                    normalizedModel.scale.copy(modelRoot.scale);
                     normalizedModel.add(modelMesh);
+
                     const replacement = new THREE.Group();
                     replacement.position.copy(oldMesh.position);
                     replacement.rotation.copy(oldMesh.rotation);
